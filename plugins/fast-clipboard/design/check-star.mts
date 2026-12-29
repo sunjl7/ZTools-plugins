@@ -66,14 +66,18 @@ check(
 )
 
 console.log('\n--- 契约：点亮样式 ---')
+// 迁移说明（WP4 抽卡片外壳）：收藏按钮统一抽到 CardOps（四张卡片共用一份），
+// 断言随之指向共享操作区，并核对列表项确实通过 <CardOps :starred="starred"> 使用它。
 const item = src('components/ClipboardItem.vue')
-check('星按钮带 starred 类', /:class="\{\s*starred\s*\}"/.test(item), true)
+const ops = src('components/CardOps.vue')
+check('星按钮带 starred 类', /:class="\{\s*starred\s*\}"/.test(ops), true)
 check(
   '点亮时是实心（fill=currentColor），未点亮时才描边',
-  /:fill="starred \? 'currentColor' : 'none'"/.test(item),
+  /:fill="starred \? 'currentColor' : 'none'"/.test(ops),
   true
 )
-check('点亮用 --star 高亮色', /\.op\.starred\s*\{\s*color:\s*var\(--star\)/.test(item), true)
+check('点亮用 --star 高亮色', /\.op\.starred\s*\{\s*color:\s*var\(--star\)/.test(ops), true)
+check('列表项通过共享操作区渲染收藏按钮', /<CardOps[\s\S]{0,160}:starred="starred"/.test(item), true)
 
 /* ------------------------------------------------------------------ */
 /* 二、行为：真的点得亮                                                  */

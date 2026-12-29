@@ -15,6 +15,7 @@
  * 「弹窗本身长什么样、怎么问」在 check-confirm.mts 里单独立一套。
  */
 
+import { storeLayerSource } from './store-layer.mjs'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
@@ -129,7 +130,7 @@ check('pickStale 只挑全没了的，不含部分缺失', pickStale(
 /* ------------------------------------------------------------------ */
 
 console.log('\n--- 契约：清之前必须刷新磁盘缓存 /UI 不跳 ---')
-const storeSrc = src('composables/useStore.ts')
+const storeSrc = storeLayerSource(root)
 const sidebarSrc = src('components/Sidebar.vue')
 
 check('扫描前清空路径缓存（缓存是本次会话攒的，磁盘早变了）', /clearFileCache\(\)/.test(storeSrc), true)

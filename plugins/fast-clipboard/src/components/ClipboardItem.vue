@@ -2,19 +2,26 @@
 import { computed } from 'vue'
 import type { ClipboardRecord } from '../types'
 import { KIND_META, previewText, relTime, recordMeta, colorSwatchOf, webUrlOf } from '../utils/format'
+import CardShell from './CardShell.vue'
+import CardOps from './CardOps.vue'
 
 const props = defineProps<{
   record: ClipboardRecord
   selected: boolean
   starred: boolean
+  /** 多选模式：是否已勾选 */
+  checked: boolean
 }>()
 
 const emit = defineEmits<{
-  copy: []
+  /** 整行点击：带鼠标事件，供上层判断 Ctrl/Shift 多选 */
+  copy: [e: MouseEvent]
   star: []
   remove: []
   /** 在浏览器里打开（仅当内容是一个 http(s) 网址时才有这个入口） */
   open: []
+  /** 切换多选勾选（不触发复制） */
+  toggle: []
 }>()
 
 /**
@@ -39,21 +46,24 @@ const colorSwatch = computed(() => colorSwatchOf(props.record.content))
 </script>
 
 <template>
-  <div
-    class="item"
-    :class="{ sel: selected }"
-    @click="emit('copy')"
-    @dblclick.prevent
+  <CardShell
+    root-class="item"
+    :selected="selected"
+    :checked="checked"
+    @copy="(e) => emit('copy', e)"
+    @toggle="emit('toggle')"
   >
     <!-- 左：类型标识（PNG 卡片图标，与侧栏同一套素材） -->
-    <div class="lead">
-      <span
-        v-if="colorSwatch"
-        class="swatch"
-        :style="{ background: colorSwatch }"
-      />
-      <img v-else class="type-icon" :src="meta.icon" :alt="meta.label" draggable="false" />
-    </div>
+    <template #lead>
+      <div class="lead">
+        <span
+          v-if="colorSwatch"
+          class="swatch"
+          :style="{ background: colorSwatch }"
+        />
+        <img v-else class="type-icon" :src="meta.icon" :alt="meta.label" draggable="false" />
+      </div>
+    </template>
 
     <!-- 中：内容 -->
     <div class="body">
@@ -67,44 +77,18 @@ const colorSwatch = computed(() => colorSwatchOf(props.record.content))
       </div>
     </div>
 
-    <!-- 右：时间 + 操作 -->
+    <!-- 右：时间 + 操作（打开链接由 CardOps 按 linkUrl 条件渲染） -->
     <div class="tail">
       <span class="time">{{ time }}</span>
-      <span class="ops">
-        <!-- 链接专用：交给系统浏览器打开（打开后插件会自己退出，见 store.openLink） -->
-        <button
-          v-if="linkUrl"
-          class="op op-open"
-          title="在浏览器中打开"
-          @click.stop="emit('open')"
-        >
-          <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke-width="1.7"
-            stroke-linecap="round" stroke-linejoin="round">
-            <path d="M14 5h5v5" stroke="currentColor" />
-            <path d="M19 5l-7.5 7.5" stroke="currentColor" />
-            <path d="M18 14v4a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h4" stroke="currentColor" />
-          </svg>
-        </button>
-        <button
-          class="op"
-          :class="{ starred }"
-          title="收藏"
-          @click.stop="emit('star')"
-        >
-          <svg class="icon-svg" viewBox="0 0 24 24" :fill="starred ? 'currentColor' : 'none'"
-            stroke-width="1.6" stroke-linejoin="round">
-            <path d="M12 3l2.7 5.6 6.1.8-4.5 4.3 1.1 6.1L12 17l-5.4 2.8 1.1-6.1L3.2 9.4l6.1-.8z" stroke="currentColor" />
-          </svg>
-        </button>
-        <button class="op op-del" title="删除" @click.stop="emit('remove')">
-          <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke-width="1.7"
-            stroke-linecap="round" stroke-linejoin="round">
-            <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" />
-          </svg>
-        </button>
-      </span>
+      <CardOps
+        :starred="starred"
+        :open="!!linkUrl"
+        @open="emit('open')"
+        @star="emit('star')"
+        @remove="emit('remove')"
+      />
     </div>
-  </div>
+  </CardShell>
 </template>
 
 <style scoped>
@@ -122,6 +106,15 @@ const colorSwatch = computed(() => colorSwatchOf(props.record.content))
 
 .item:hover { background: var(--hover); }
 .item.sel { background: var(--accent-weak); }
+/* 已勾选：整行加主色描边，与仅作为光标的 .sel 区分开 */
+.item.picked {
+  background: var(--accent-weak);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+
+/* hover / 选中时显示操作按钮（CardOps 读取这个变量） */
+.item:hover,
+.item.sel { --ops-opacity: 1; }
 
 .lead {
   width: 24px;
@@ -187,31 +180,4 @@ const colorSwatch = computed(() => colorSwatchOf(props.record.content))
   color: var(--text-3);
   font-variant-numeric: tabular-nums;
 }
-
-.ops {
-  display: flex;
-  gap: 2px;
-  opacity: 0;
-  transition: opacity 0.12s;
-}
-
-.item:hover .ops,
-.item.sel .ops { opacity: 1; }
-
-.op {
-  width: 24px;
-  height: 24px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 5px;
-  color: var(--text-3);
-  transition: background 0.1s, color 0.1s;
-}
-
-.op:hover { background: var(--active); color: var(--text); }
-.op.starred { color: var(--star); }
-/* 打开链接是"往外走"的动作，用主色区别于删除（危险色） */
-.op.op-open:hover { background: var(--accent-weak); color: var(--accent); }
-.op.op-del:hover { background: var(--danger-weak); color: var(--danger); }
 </style>

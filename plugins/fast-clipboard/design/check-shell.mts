@@ -109,7 +109,10 @@ const iTip = sidebar.indexOf('Enter 复制')
 check('清空历史在图片档位之前', iClear > 0 && iScale > iClear, true)
 check('图片档位在键盘提示之前', iTip > iScale, true)
 check('键盘提示仍在', /Esc 退出/.test(sidebar), true)
-check('提示行不再带图标（132px 装不下图标+文案）', /class="foot-tip"[^>]*>Enter/.test(sidebar), true)
+// 迁移说明：提示行改为随多选状态切换（多选下 Esc 是取消多选而不是退出插件），
+// 原先断言静态 ">Enter" 开头，这里改成等价断言：仍是无图标的 .foot-tip，且两种模式文案都在。
+check('提示行不再带图标（132px 装不下图标+文案）', /class="foot-tip"[^>]*>\{\{/.test(sidebar), true)
+check('提示行随多选状态切换文案', /selectionActive\.value \? 'Esc 取消多选' : 'Enter 复制 · Esc 退出'/.test(sidebar), true)
 
 // 侧栏 132px - 左右 padding 16 - 按钮内 padding 20 - 图标 16 - 间距 6 = 74px 给文案，
 // 12px 字号下 4 个汉字 = 48px，宽裕；超过 5 个字就要溢出了。

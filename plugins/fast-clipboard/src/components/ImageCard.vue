@@ -5,18 +5,25 @@ import { relTime } from '../utils/format'
 import { CAT_ICONS_LG } from '../utils/icons'
 import { ratioOf, resolutionText } from '../utils/layout'
 import { resolveImageSrc } from '../utils/image'
+import CardShell from './CardShell.vue'
+import CardOps from './CardOps.vue'
 
 const props = defineProps<{
   record: ClipboardRecord
   selected: boolean
   starred: boolean
+  /** 多选模式：是否已勾选 */
+  checked: boolean
 }>()
 
 const emit = defineEmits<{
-  copy: []
+  /** 整行点击：带鼠标事件，供上层判断 Ctrl/Shift 多选 */
+  copy: [e: MouseEvent]
   star: []
   remove: []
   preview: []
+  /** 切换多选勾选（不触发复制） */
+  toggle: []
 }>()
 
 const time = computed(() => relTime(props.record.createdAt))
@@ -81,11 +88,15 @@ const placeholder = computed(() => {
 </script>
 
 <template>
-  <div
-    class="card"
-    :class="{ sel: selected, fluid: !ratio }"
+  <CardShell
+    root-class="card"
+    overlay
+    :selected="selected"
+    :checked="checked"
+    :class="{ fluid: !ratio }"
     :style="ratio ? { '--ratio': String(ratio) } : undefined"
-    @click="emit('copy')"
+    @copy="(e) => emit('copy', e)"
+    @toggle="emit('toggle')"
   >
     <!-- 图片本体：contain 保证完整可见、不裁切 -->
     <img
@@ -116,30 +127,18 @@ const placeholder = computed(() => {
     <!-- 右下：时间 -->
     <span v-if="time" class="time">{{ time }}</span>
 
-    <!-- 右上：操作（hover 或选中时出现，不遮挡图片主体） -->
-    <div class="ops">
-      <button class="op" :class="{ starred }" title="收藏" @click.stop="emit('star')">
-        <svg class="icon-svg" viewBox="0 0 24 24" :fill="starred ? 'currentColor' : 'none'"
-          stroke-width="1.6" stroke-linejoin="round">
-          <path d="M12 3l2.7 5.6 6.1.8-4.5 4.3 1.1 6.1L12 17l-5.4 2.8 1.1-6.1L3.2 9.4l6.1-.8z"
-            stroke="currentColor" />
-        </svg>
-      </button>
-      <button class="op" title="放大预览" @click.stop="emit('preview')">
-        <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke-width="1.7"
-          stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="11" cy="11" r="6.5" stroke="currentColor" />
-          <path d="M20 20l-4.4-4.4M11 8.6v4.8M8.6 11h4.8" stroke="currentColor" />
-        </svg>
-      </button>
-      <button class="op op-del" title="删除" @click.stop="emit('remove')">
-        <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke-width="1.7"
-          stroke-linecap="round" stroke-linejoin="round">
-          <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" />
-        </svg>
-      </button>
-    </div>
-  </div>
+    <!-- 右上：操作（hover 或选中时出现，不遮挡图片主体；预览按钮排在收藏之后） -->
+    <CardOps
+      variant="overlay"
+      :starred="starred"
+      preview
+      preview-kind="zoom"
+      preview-after-star
+      @preview="emit('preview')"
+      @star="emit('star')"
+      @remove="emit('remove')"
+    />
+  </CardShell>
 </template>
 
 <style scoped>
@@ -179,6 +178,16 @@ const placeholder = computed(() => {
   border-color: var(--accent);
   box-shadow: 0 0 0 2px var(--accent-weak);
 }
+
+/* 已勾选：更重的描边 + 底色，和只作为光标的 .sel 区分开 */
+.card.picked {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent), 0 0 0 4px var(--accent-weak);
+}
+
+/* hover / 选中时显示操作按钮（CardOps 读取这个变量） */
+.card:hover,
+.card.sel { --ops-opacity: 1; }
 
 /* ===== 图片本体 ===== */
 .img {
@@ -269,34 +278,4 @@ const placeholder = computed(() => {
   font-variant-numeric: tabular-nums;
 }
 
-/* ===== 操作按钮 ===== */
-.ops {
-  position: absolute;
-  top: 7px;
-  right: 7px;
-  display: flex;
-  gap: 3px;
-  opacity: 0;
-  transition: opacity 0.12s;
-}
-
-.card:hover .ops,
-.card.sel .ops { opacity: 1; }
-
-.op {
-  width: 26px;
-  height: 26px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 6px;
-  color: #fff;
-  background: rgba(0, 0, 0, 0.5);
-  backdrop-filter: blur(4px);
-  transition: background 0.12s, color 0.12s;
-}
-
-.op:hover { background: rgba(0, 0, 0, 0.75); }
-.op.starred { color: var(--star); }
-.op.op-del:hover { background: var(--danger); }
 </style>

@@ -14,6 +14,7 @@
  *      并给出"只清理完全失效的"这条退路。
  */
 
+import { storeLayerSource } from './store-layer.mjs'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
@@ -42,7 +43,7 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
 console.log('--- 契约：系统弹窗必须绝迹 ---')
 const appSrc = src('App.vue')
 const sidebarSrc = src('components/Sidebar.vue')
-const storeSrc = src('composables/useStore.ts')
+const storeSrc = storeLayerSource(root)
 const dlgSrc = src('components/ConfirmDialog.vue')
 
 for (const [label, s] of [

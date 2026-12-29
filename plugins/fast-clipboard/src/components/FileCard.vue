@@ -4,6 +4,8 @@ import type { ClipboardRecord } from '../types'
 import { KIND_META, fileDir, fileName, relTime, shrinkPath } from '../utils/format'
 import { FILE_MAX_LINES } from '../utils/layout'
 import { fileExists } from '../utils/fs'
+import CardShell from './CardShell.vue'
+import CardOps from './CardOps.vue'
 
 /**
  * 文件记录卡片。
@@ -18,14 +20,19 @@ const props = defineProps<{
   record: ClipboardRecord
   selected: boolean
   starred: boolean
+  /** 多选模式：是否已勾选 */
+  checked: boolean
 }>()
 
 const emit = defineEmits<{
-  copy: []
+  /** 整行点击：带鼠标事件，供上层判断 Ctrl/Shift 多选 */
+  copy: [e: MouseEvent]
   star: []
   remove: []
   /** 在文件管理器中定位到该路径 */
   reveal: [path: string]
+  /** 切换多选勾选（不触发复制） */
+  toggle: []
 }>()
 
 const time = computed(() => relTime(props.record.createdAt))
@@ -52,10 +59,18 @@ const countText = computed(() => (paths.value.length > 1 ? `${paths.value.length
 </script>
 
 <template>
-  <div class="fcard" :class="{ sel: selected }" @click="emit('copy')">
-    <div class="lead">
-      <img class="type-icon" :src="KIND_META.file.icon" alt="文件" draggable="false" />
-    </div>
+  <CardShell
+    root-class="fcard"
+    :selected="selected"
+    :checked="checked"
+    @copy="(e) => emit('copy', e)"
+    @toggle="emit('toggle')"
+  >
+    <template #lead>
+      <div class="lead">
+        <img class="type-icon" :src="KIND_META.file.icon" alt="文件" draggable="false" />
+      </div>
+    </template>
 
     <div class="body">
       <div
@@ -89,23 +104,9 @@ const countText = computed(() => (paths.value.length > 1 ? `${paths.value.length
     <div class="tail">
       <span class="count">{{ countText }}</span>
       <span class="time">{{ time }}</span>
-      <span class="ops">
-        <button class="op" :class="{ starred }" title="收藏" @click.stop="emit('star')">
-          <svg class="icon-svg" viewBox="0 0 24 24" :fill="starred ? 'currentColor' : 'none'"
-            stroke-width="1.6" stroke-linejoin="round">
-            <path d="M12 3l2.7 5.6 6.1.8-4.5 4.3 1.1 6.1L12 17l-5.4 2.8 1.1-6.1L3.2 9.4l6.1-.8z"
-              stroke="currentColor" />
-          </svg>
-        </button>
-        <button class="op op-del" title="删除" @click.stop="emit('remove')">
-          <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke-width="1.7"
-            stroke-linecap="round" stroke-linejoin="round">
-            <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" />
-          </svg>
-        </button>
-      </span>
+      <CardOps :starred="starred" @star="emit('star')" @remove="emit('remove')" />
     </div>
-  </div>
+  </CardShell>
 </template>
 
 <style scoped>
@@ -123,6 +124,15 @@ const countText = computed(() => (paths.value.length > 1 ? `${paths.value.length
 
 .fcard:hover { background: var(--hover); }
 .fcard.sel { background: var(--accent-weak); }
+/* 已勾选：整行加主色描边，与仅作为光标的 .sel 区分开 */
+.fcard.picked {
+  background: var(--accent-weak);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+
+/* hover / 选中时显示操作按钮（CardOps 读取这个变量） */
+.fcard:hover,
+.fcard.sel { --ops-opacity: 1; }
 
 .lead {
   width: 24px;
@@ -233,30 +243,4 @@ const countText = computed(() => (paths.value.length > 1 ? `${paths.value.length
   color: var(--text-3);
   font-variant-numeric: tabular-nums;
 }
-
-.ops {
-  display: flex;
-  gap: 2px;
-  opacity: 0;
-  transition: opacity 0.12s;
-}
-
-.fcard:hover .ops,
-.fcard.sel .ops { opacity: 1; }
-
-.op {
-  width: 24px;
-  height: 24px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 5px;
-  color: var(--text-3);
-  transition: background 0.1s, color 0.1s;
-}
-
-.op:hover { background: var(--active); color: var(--text); }
-.op.starred { color: var(--star); }
-.op.op-del:hover { background: var(--danger-weak); color: var(--danger); }
-.op:disabled { opacity: 0.35; cursor: not-allowed; }
 </style>

@@ -18,6 +18,8 @@ const props = defineProps<{
    * （只有收藏分类下 id 恰好等于 key，才碰巧是对的）。
    */
   isStarred: (r: ClipboardRecord) => boolean
+  /** 判断某条记录是否已勾选（多选批量复制） */
+  isChecked: (r: ClipboardRecord) => boolean
   /** 图片行的缩放档位 */
   imgScale: ImgScale
   /**
@@ -31,7 +33,10 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  copy: [record: ClipboardRecord]
+  /** 整行点击：带上鼠标事件，由 store 判断是普通复制还是 Ctrl/Shift 多选 */
+  copy: [record: ClipboardRecord, e: MouseEvent]
+  /** 点击勾选框：只切换多选，不复制 */
+  'toggle-select': [record: ClipboardRecord]
   star: [record: ClipboardRecord]
   remove: [record: ClipboardRecord]
   preview: [record: ClipboardRecord]
@@ -190,7 +195,9 @@ onBeforeUnmount(() => ro?.disconnect())
           :record="row.rec"
           :selected="row.rec.id === selectedId"
           :starred="isStarred(row.rec)"
-          @copy="emit('copy', row.rec)"
+          :checked="isChecked(row.rec)"
+          @copy="(e) => emit('copy', row.rec, e)"
+          @toggle="emit('toggle-select', row.rec)"
           @star="emit('star', row.rec)"
           @remove="emit('remove', row.rec)"
           @preview="emit('preview', row.rec)"
@@ -200,7 +207,9 @@ onBeforeUnmount(() => ro?.disconnect())
           :record="row.rec"
           :selected="row.rec.id === selectedId"
           :starred="isStarred(row.rec)"
-          @copy="emit('copy', row.rec)"
+          :checked="isChecked(row.rec)"
+          @copy="(e) => emit('copy', row.rec, e)"
+          @toggle="emit('toggle-select', row.rec)"
           @star="emit('star', row.rec)"
           @remove="emit('remove', row.rec)"
           @preview="emit('preview', row.rec)"
@@ -210,7 +219,9 @@ onBeforeUnmount(() => ro?.disconnect())
           :record="row.rec"
           :selected="row.rec.id === selectedId"
           :starred="isStarred(row.rec)"
-          @copy="emit('copy', row.rec)"
+          :checked="isChecked(row.rec)"
+          @copy="(e) => emit('copy', row.rec, e)"
+          @toggle="emit('toggle-select', row.rec)"
           @star="emit('star', row.rec)"
           @remove="emit('remove', row.rec)"
           @reveal="(p) => emit('reveal', p)"
@@ -220,7 +231,9 @@ onBeforeUnmount(() => ro?.disconnect())
           :record="row.rec"
           :selected="row.rec.id === selectedId"
           :starred="isStarred(row.rec)"
-          @copy="emit('copy', row.rec)"
+          :checked="isChecked(row.rec)"
+          @copy="(e) => emit('copy', row.rec, e)"
+          @toggle="emit('toggle-select', row.rec)"
           @star="emit('star', row.rec)"
           @remove="emit('remove', row.rec)"
           @open="emit('open', row.rec)"

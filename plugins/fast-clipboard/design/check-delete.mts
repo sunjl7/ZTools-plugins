@@ -12,6 +12,7 @@
  *   控制台留痕、不打扰用户、不回滚。
  */
 
+import { storeLayerSource } from './store-layer.mjs'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
@@ -34,7 +35,7 @@ const src = (p: string): string => readFileSync(join(root, 'src', p), 'utf8')
 /* ------------------------------------------------------------------ */
 
 console.log('--- 契约：以界面为准 ---')
-const store = src('composables/useStore.ts')
+const store = storeLayerSource(root)
 
 check(
   '不再弹"删除失败"这个提示（宿主失败不该打断用户）',

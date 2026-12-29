@@ -12,6 +12,7 @@
  *      用户以为点了没反应（和"定位文件"同一个坑）。
  */
 
+import { storeLayerSource } from './store-layer.mjs'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
@@ -62,16 +63,20 @@ const item = src('components/ClipboardItem.vue')
 const vlist = src('components/VirtualList.vue')
 const app = src('App.vue')
 const api = src('api.ts')
-const store = src('composables/useStore.ts')
+const store = storeLayerSource(root)
 
+// 迁移说明（WP4 抽卡片外壳）：打开按钮抽到 CardOps（仅链接记录传 open=true 时才渲染）。
+// 等价断言：列表项只在 linkUrl 有值时传 open；按钮本体在 CardOps 里 v-if="open" 且点击不冒泡。
+const ops = src('components/CardOps.vue')
 check(
-  '打开按钮按内容判定（v-if="linkUrl"，不是常驻）',
-  /v-if="linkUrl"[\s\S]{0,200}title="在浏览器中打开"/.test(item),
+  '打开按钮按内容判定（仅 linkUrl 有值时传 open，按钮本体 v-if="open"）',
+  /:open="!!linkUrl"/.test(item) &&
+    /v-if="open"[\s\S]{0,200}title="在浏览器中打开"/.test(ops),
   true
 )
 check('linkUrl 来自 webUrlOf（协议过滤只有一处）', /webUrlOf\(props\.record\.content\)/.test(item), true)
-check('按钮有自己的 emit', /open:\s*\[\]/.test(item), true)
-check('点击不冒泡到"整行复制"', /@click\.stop="emit\('open'\)"/.test(item), true)
+check('按钮有自己的 emit', /open:\s*\[\]/.test(ops) && /open:\s*\[\]/.test(item), true)
+check('点击不冒泡到"整行复制"', /@click\.stop="emit\('open'\)"/.test(ops), true)
 
 console.log('\n--- 契约：事件一路传到 store ---')
 check('VirtualList 声明 open 事件', /open:\s*\[record:\s*ClipboardRecord\]/.test(vlist), true)

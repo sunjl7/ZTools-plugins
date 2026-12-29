@@ -105,7 +105,8 @@ const cleanLabel = computed(() => {
       </button>
 
       <!-- 不配图标：132px 的侧栏装不下"图标 + Enter 复制 · Esc 退出"（会溢出 16px） -->
-      <div class="foot-tip">Enter 复制 · Esc 退出</div>
+      <!-- 提示随模式切换：多选下 Esc 是"取消多选"而不是退出插件，避免两处提示互相矛盾 -->
+      <div class="foot-tip">{{ store.selectionActive.value ? 'Esc 取消多选' : 'Enter 复制 · Esc 退出' }}</div>
 
       <!--
         版本徽标：dev 模式的插件视图是持久化的，页面不重载就一直跑旧 JS ——

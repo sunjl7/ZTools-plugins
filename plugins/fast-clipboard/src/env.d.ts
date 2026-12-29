@@ -14,6 +14,8 @@ interface Services {
   fileExists: (filePath: string) => boolean
   /** 在文件管理器中选中该文件；失败返回 false */
   revealInFolder: (filePath: string) => boolean
+  /** 写入富文本剪贴板（HTML + 纯文本降级）；环境不支持时返回 false */
+  writeRichClipboard?: (payload: { html: string; text: string }) => boolean
   openPath: (filePath: string) => boolean
   /** 读磁盘上 dist/BUILD_ID（最新构建戳）；读不到返回 null */
   readBuildStamp: () => string | null

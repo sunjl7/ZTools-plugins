@@ -1,5 +1,11 @@
 import type { ClipboardRecord, FavoriteSnapshot, PageResult } from './types'
 import { isColorValue } from './utils/format'
+import {
+  writeById,
+  writeNative,
+  writeRich as portWriteRich,
+  type RichWriteResult
+} from './services/clipboardPort'
 
 /**
  * 宿主 API 封装层。
@@ -256,7 +262,7 @@ export function normalizeRecord(raw: unknown): ClipboardRecord | null {
     files = [filesRaw]
   }
 
-  let content = ''
+  let content: string
   let kind: ClipboardRecord['kind']
 
   const image = detectImage(o, rawType)
@@ -377,8 +383,7 @@ export const host = {
    * @returns 是否真的写进了系统剪贴板（宿主没给返回值时按成功处理）
    */
   async write(id: string, paste = true): Promise<boolean> {
-    const res = await (window.ztools as any).clipboard.write(id, paste)
-    return (res as { success?: boolean } | null)?.success !== false
+    return writeById(id, paste)
   },
 
   /** 按内容写剪贴板（收藏快照等无宿主 id 的场景） */
@@ -387,8 +392,19 @@ export const host = {
     content: string | string[],
     paste = true
   ): Promise<boolean> {
-    const res = await (window.ztools as any).clipboard.writeContent({ type, content }, paste)
-    return (res as { success?: boolean } | null)?.success !== false
+    return writeNative(type, content, paste)
+  },
+
+  /**
+   * 写富文本剪贴板（文字 + 图片按顺序混合）。
+   *
+   * 宿主 clipboard.writeContent 只支持 text / image / file，没有 HTML；
+   * 混合内容必须走 preload 里的 Electron clipboard.write({ html, text })。
+   * 具体的写入 + 隐藏窗口 + 等待焦点 + 模拟粘贴时序都在 services/clipboardPort，
+   * 这里只做宿主侧的薄封装（并把 toast 能力注入进去用于粘贴失败提示）。
+   */
+  async writeRich(html: string, text: string): Promise<RichWriteResult> {
+    return portWriteRich(html, text, { notify: (m) => host.toast(m) })
   },
 
   async clear(): Promise<number> {
@@ -836,7 +852,7 @@ export const devLastExternalUrl = (): string => lastExternalUrl
  * 和 `__lastExternalUrl` 一个道理 —— 界面上"粘对了/粘错了"看不出来，
  * 探针需要区分"压根没调" / "按内容写" / "按 id 写失败"。
  */
-function noteCopy(mode: 'content' | 'id', ok: boolean): void {
+function noteCopy(mode: 'content' | 'id' | 'rich', ok: boolean): void {
   ;(window as unknown as Record<string, unknown>).__lastCopy = { mode, ok }
 }
 
@@ -889,6 +905,17 @@ const mock = {
     noteCopy('content', true)
     mock.toast('已复制（开发模式不执行真实粘贴）')
     return true
+  },
+
+  /**
+   * 开发模式没有 Electron 剪贴板：把最后一次富文本载荷挂到 window 上供探针核对顺序，
+   * 并按成功处理以走通界面流程。
+   */
+  async writeRich(html: string, text: string): Promise<RichWriteResult> {
+    ;(window as unknown as Record<string, unknown>).__lastRichCopy = { html, text }
+    noteCopy('rich', true)
+    mock.toast('已复制（开发模式：富文本 + 图片，不执行真实粘贴）')
+    return { written: true, pasted: true }
   },
 
   async clear(): Promise<number> {

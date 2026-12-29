@@ -30,9 +30,42 @@ function mimeOf(filePath) {
   return MIME_MAP[ext] || 'image/png'
 }
 
+/**
+ * Electron 的 clipboard 模块（preload 非沙箱环境可用）。
+ * 宿主 writeContent 只支持 text / image / file，没有 HTML；
+ * 「文字 + 多张图片按顺序混合复制」必须走这里的富文本剪贴板通道。
+ * 拿不到时保持 null，由上层降级并提示，不影响其它功能。
+ */
+let electronClipboard = null
+try {
+  const electron = require('electron')
+  if (electron && electron.clipboard && typeof electron.clipboard.write === 'function') {
+    electronClipboard = electron.clipboard
+  }
+} catch (e) {
+  electronClipboard = null
+}
+
 window.services = {
   ready() {
     return typeof window.ztools !== 'undefined'
+  },
+
+  /**
+   * 写入富文本剪贴板（HTML + 纯文本降级）。
+   * 返回是否成功；失败时上层退回纯文本写入或给出提示。
+   */
+  writeRichClipboard(payload) {
+    try {
+      if (!electronClipboard) return false
+      if (!payload || typeof payload.html !== 'string' || !payload.html) return false
+      const data = { html: payload.html }
+      if (typeof payload.text === 'string' && payload.text) data.text = payload.text
+      electronClipboard.write(data)
+      return true
+    } catch (e) {
+      return false
+    }
   },
 
   /**

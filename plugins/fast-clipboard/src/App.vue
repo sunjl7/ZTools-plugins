@@ -6,6 +6,7 @@ import { CAT_ICONS_LG } from './utils/icons'
 import type { ClipboardRecord } from './types'
 import Sidebar from './components/Sidebar.vue'
 import Toolbar from './components/Toolbar.vue'
+import SelectionBar from './components/SelectionBar.vue'
 import VirtualList from './components/VirtualList.vue'
 import ImagePreview from './components/ImagePreview.vue'
 import CodePreview from './components/CodePreview.vue'
@@ -96,7 +97,12 @@ function applyTheme(): void {
 /* ---------- 键盘流 ---------- */
 
 function onKeyDown(e: KeyboardEvent): void {
-  const inInput = e.target instanceof HTMLInputElement
+  // 输入框 / 文本域 / 可编辑区域里不抢全局快捷键（否则在搜索框里退格、Ctrl+A 都会被截胡）
+  const target = e.target as HTMLElement | null
+  const inInput =
+    e.target instanceof HTMLInputElement ||
+    e.target instanceof HTMLTextAreaElement ||
+    target?.isContentEditable === true
 
   /*
    * 确认弹窗是模态：它的按键优先级最高。
@@ -136,14 +142,28 @@ function onKeyDown(e: KeyboardEvent): void {
     return
   }
 
+  // Ctrl/⌘+A：全选当前可见记录（搜索框内让浏览器自己全选输入文字）
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+    if (inInput) return
+    e.preventDefault()
+    store.selectAllVisible()
+    return
+  }
+
   switch (e.key) {
     case 'ArrowDown':
+      // 搜索框内按 Shift+方向键是选文字，不抢
+      if (e.shiftKey && inInput) return
       e.preventDefault()
-      store.moveSelection(1)
+      // Shift+↓：从锚点扩展选区；不带 Shift 只移动光标
+      if (e.shiftKey) store.extendSelection(1)
+      else store.moveSelection(1)
       break
     case 'ArrowUp':
+      if (e.shiftKey && inInput) return
       e.preventDefault()
-      store.moveSelection(-1)
+      if (e.shiftKey) store.extendSelection(-1)
+      else store.moveSelection(-1)
       break
     case 'Home':
       if (inInput) return
@@ -151,10 +171,14 @@ function onKeyDown(e: KeyboardEvent): void {
       store.setCat('all')
       break
     case ' ': {
-      // Space：选中项是图片（看大图）或代码（看全文）时打开全屏预览
+      // Space：多选模式下切换当前条的勾选；否则选中项是图片/代码时打开全屏预览
       if (inInput) return
       const rec = selectedRecord.value
-      if (rec && (rec.kind === 'image' || rec.kind === 'code')) {
+      if (!rec) break
+      if (store.selectionActive.value) {
+        e.preventDefault()
+        store.toggleSelect(rec)
+      } else if (rec.kind === 'image' || rec.kind === 'code') {
         e.preventDefault()
         openPreview(rec)
       }
@@ -162,6 +186,11 @@ function onKeyDown(e: KeyboardEvent): void {
     }
     case 'Enter': {
       e.preventDefault()
+      // 多选模式下 Enter（或 Ctrl+Enter）= 批量复制所选；普通模式仍是复制当前条
+      if (store.selectionActive.value) {
+        void store.copySelected()
+        break
+      }
       const rec = selectedRecord.value
       if (rec) void store.copyRecord(rec)
       break
@@ -169,11 +198,15 @@ function onKeyDown(e: KeyboardEvent): void {
     case 'Delete':
       if (inInput) return
       e.preventDefault()
-      if (selectedRecord.value) void store.deleteRecord(selectedRecord.value)
+      // 多选模式下删除的是"选中的那些"（与已选 N 条的心智一致）；普通模式仍是光标所在条
+      if (store.selectionActive.value) void store.deleteSelected()
+      else if (selectedRecord.value) void store.deleteRecord(selectedRecord.value)
       break
     case 'Escape':
       e.preventDefault()
-      api.outPlugin()
+      // 多选模式下 Esc 先退出多选；没有多选时才是退出插件
+      if (store.selectionActive.value) store.clearSelection()
+      else api.outPlugin()
       break
   }
 }
@@ -198,14 +231,19 @@ onBeforeUnmount(() => {
     <div class="app-body">
       <Sidebar />
       <main class="main">
+        <!-- 多选操作条：有勾选时出现在列表上方，展示已选条数与批量动作 -->
+        <SelectionBar />
+
         <VirtualList
           v-if="store.filtered.value.length > 0"
           :items="store.filtered.value"
           :selected-id="selectedRecord?.id ?? null"
           :is-starred="isStarred"
+          :is-checked="(r) => store.isSelected(r.id)"
           :img-scale="store.imgScale.value"
           :reset-key="store.listKey.value"
-          @copy="(r) => store.copyRecord(r)"
+          @copy="(r, e) => store.onRowClick(r, e)"
+          @toggle-select="(r) => store.toggleSelect(r)"
           @star="(r) => store.toggleStar(r)"
           @remove="(r) => store.deleteRecord(r)"
           @preview="openPreview"

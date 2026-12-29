@@ -34,6 +34,7 @@
  *      宿主不一致（满库挤掉 / 顺序变化）→ 整页重拉。
  */
 
+import { storeLayerSource } from './store-layer.mjs'
 import { readFileSync, existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
@@ -57,7 +58,7 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
 /* ------------------------------------------------------------------ */
 
 console.log('--- 契约：不拿 itemCount 当同步闸门（宿主历史满 1000 后计数恒定）---')
-const store = src('composables/useStore.ts')
+const store = storeLayerSource(root)
 const api = src('api.ts')
 
 check('计数探路函数已删除（满库时它永远判定"没变化"）', /hasNewRecords/.test(store), false)

@@ -3,6 +3,8 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { ClipboardRecord } from '../types'
 import { KIND_META, relTime } from '../utils/format'
 import { codeLangOf, codeLines, codeIsClipped, highlightLines, CODE_MAX_LINES } from '../utils/code'
+import CardShell from './CardShell.vue'
+import CardOps from './CardOps.vue'
 
 /**
  * 代码记录卡片。
@@ -20,14 +22,19 @@ const props = defineProps<{
   record: ClipboardRecord
   selected: boolean
   starred: boolean
+  /** 多选模式：是否已勾选 */
+  checked: boolean
 }>()
 
 const emit = defineEmits<{
-  copy: []
+  /** 整行点击：带鼠标事件，供上层判断 Ctrl/Shift 多选 */
+  copy: [e: MouseEvent]
   star: []
   remove: []
   /** 打开全屏查看（看完整代码，不被行数与宽度限制） */
   preview: []
+  /** 切换多选勾选（不触发复制） */
+  toggle: []
 }>()
 
 const time = computed(() => relTime(props.record.createdAt))
@@ -106,10 +113,18 @@ watch(
 </script>
 
 <template>
-  <div class="ccard" :class="{ sel: selected }" @click="emit('copy')">
-    <div class="lead">
-      <img class="type-icon" :src="KIND_META.code.icon" alt="代码" draggable="false" />
-    </div>
+  <CardShell
+    root-class="ccard"
+    :selected="selected"
+    :checked="checked"
+    @copy="(e) => emit('copy', e)"
+    @toggle="emit('toggle')"
+  >
+    <template #lead>
+      <div class="lead">
+        <img class="type-icon" :src="KIND_META.code.icon" alt="代码" draggable="false" />
+      </div>
+    </template>
 
     <div class="body">
       <div class="meta">
@@ -139,29 +154,16 @@ watch(
 
     <div class="tail">
       <span class="time">{{ time }}</span>
-      <span class="ops">
-        <button class="op" title="展开看全部代码" @click.stop="emit('preview')">
-          <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke-width="1.7"
-            stroke-linecap="round" stroke-linejoin="round">
-            <path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15" stroke="currentColor" />
-          </svg>
-        </button>
-        <button class="op" :class="{ starred }" title="收藏" @click.stop="emit('star')">
-          <svg class="icon-svg" viewBox="0 0 24 24" :fill="starred ? 'currentColor' : 'none'"
-            stroke-width="1.6" stroke-linejoin="round">
-            <path d="M12 3l2.7 5.6 6.1.8-4.5 4.3 1.1 6.1L12 17l-5.4 2.8 1.1-6.1L3.2 9.4l6.1-.8z"
-              stroke="currentColor" />
-          </svg>
-        </button>
-        <button class="op op-del" title="删除" @click.stop="emit('remove')">
-          <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke-width="1.7"
-            stroke-linecap="round" stroke-linejoin="round">
-            <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" />
-          </svg>
-        </button>
-      </span>
+      <CardOps
+        :starred="starred"
+        preview
+        preview-kind="expand"
+        @preview="emit('preview')"
+        @star="emit('star')"
+        @remove="emit('remove')"
+      />
     </div>
-  </div>
+  </CardShell>
 </template>
 
 <style scoped>
@@ -179,6 +181,15 @@ watch(
 
 .ccard:hover { background: var(--hover); }
 .ccard.sel { background: var(--accent-weak); }
+/* 已勾选：整行加主色描边，与仅作为光标的 .sel 区分开 */
+.ccard.picked {
+  background: var(--accent-weak);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+
+/* hover / 选中时显示操作按钮（CardOps 读取这个变量） */
+.ccard:hover,
+.ccard.sel { --ops-opacity: 1; }
 
 .lead {
   width: 24px;
@@ -330,28 +341,4 @@ watch(
   font-variant-numeric: tabular-nums;
 }
 
-.ops {
-  display: flex;
-  gap: 2px;
-  opacity: 0;
-  transition: opacity 0.12s;
-}
-
-.ccard:hover .ops,
-.ccard.sel .ops { opacity: 1; }
-
-.op {
-  width: 24px;
-  height: 24px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 5px;
-  color: var(--text-3);
-  transition: background 0.1s, color 0.1s;
-}
-
-.op:hover { background: var(--active); color: var(--text); }
-.op.starred { color: var(--star); }
-.op.op-del:hover { background: var(--danger-weak); color: var(--danger); }
 </style>

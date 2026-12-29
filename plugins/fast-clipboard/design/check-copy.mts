@@ -24,6 +24,7 @@
  *     ③ 选中项按记录身份锚定，列表变动不再让回车复制到别条。
  */
 
+import { storeLayerSource } from './store-layer.mjs'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
@@ -46,7 +47,7 @@ const src = (p: string): string => readFileSync(join(root, 'src', p), 'utf8')
 /* ------------------------------------------------------------------ */
 
 console.log('--- 契约：写回的成败必须被接收 ---')
-const store = src('composables/useStore.ts')
+const store = storeLayerSource(root)
 const api = src('api.ts')
 
 check('宿主 write 返回布尔（读写回的成败，不再当作 void）', /async write\(id: string, paste = true\): Promise<boolean>/.test(api), true)
@@ -93,6 +94,7 @@ const items: Array<Record<string, unknown>> = [
 let writeCalls: string[] = []
 let writeContentCalls: Array<{ type: string; content: unknown }> = []
 let contentSucceeds = true
+let contentThrows = false
 let outPluginCalls = 0
 let toasts: string[] = []
 const mem = new Map<string, string>()
@@ -129,6 +131,7 @@ const ztoolsStub = {
     },
     async writeContent(data: { type: string; content: unknown }) {
       writeContentCalls.push(data)
+      if (contentThrows) throw new Error('An object could not be cloned.')
       return { success: contentSucceeds }
     }
   },
@@ -154,6 +157,7 @@ const reset = (): void => {
   toasts = []
   outPluginCalls = 0
   contentSucceeds = true
+  contentThrows = false
 }
 
 const text = s.records.value.find((r) => r.kind === 'text')!
@@ -219,6 +223,19 @@ await s.copyRecord(file2)
 check('内容写失败后退回 id 写', writeCalls.join(','), 'still-there')
 check('退回成功就正常退出', outPluginCalls, 1)
 contentSucceeds = true
+
+console.log('\n--- 内容写抛异常（如 IPC 克隆失败）：仍退回按 id 写，不被异常截断 ---')
+{
+  const file3 = { ...file, id: 'still-there-2' }
+  items.unshift({ id: 'still-there-2', type: 'file', files: [{ path: 'C:/c.txt' }], timestamp: 9_600 })
+  reset()
+  contentThrows = true
+  await s.copyRecord(file3)
+  check('内容写尝试过并抛错', writeContentCalls.length, 1)
+  check('仍然退回按 id 写', writeCalls.join(','), 'still-there-2')
+  check('退回成功就正常退出', outPluginCalls, 1)
+  contentThrows = false
+}
 
 console.log('\n--- 两条路都失败：如实提示且不退出 ---')
 const dead = { ...file, id: 'ghost', files: undefined }

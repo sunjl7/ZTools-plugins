@@ -138,9 +138,11 @@ flowchart TD
 
 **切换预览。** [RecordPreview.vue](../src/components/RecordPreview.vue) 和 [TextItem.vue](../src/components/items/TextItem.vue) 在渲染前重置自动换行和代码段号。等 Vue 通过 `nextTick` 完成列表、预览和底栏更新后，再将正文和代码块滚回左上角，避免在增删选择编号与更新正文之间触发布局。长文本和文件列表仍按记录保留展开状态。
 
-**图片预览。** [ImageItem.vue](../src/components/items/ImageItem.vue) 展示宿主提供的来源应用（缺失时使用应用标识）、保存文件的扩展名和解码后的像素尺寸。预览时才通过 `window.clipboardImageSize` 读取本地文件的字节数；切换图片后丢弃旧请求的结果。无法读取时沿用 `resolution` 和 `preview` 中的大小。ZTools 3.3.0 将图片转为 PNG 保存，历史接口未提供原网页地址或转换前的格式。
+**图片预览。** [RecordPreview.vue](../src/components/RecordPreview.vue) 在所有类型的预览底部展示来源应用（缺失时使用应用标识）和时间。[ImageItem.vue](../src/components/items/ImageItem.vue) 展示保存文件的扩展名和解码后的像素尺寸。预览时才通过 `window.clipboardImageSize` 读取本地文件的字节数；切换图片后丢弃旧请求的结果。无法读取时沿用 `resolution` 和 `preview` 中的大小。ZTools 3.3.0 将图片转为 PNG 保存，历史接口未提供原网页地址或转换前的格式。
 
 **代码预览。** [TextItem.vue](../src/components/items/TextItem.vue) 保存已访问段的起点，调用 [createCodeSegment](../src/utils/textPreview.js) 读取当前段，最多 200 行或 16,384 个 UTF-16 码元。下一段从当前起点加上本段长度开始，保留换行且不拆开 CRLF 或代理对。换记录时重置段号和滚动。「复制整条」及代码弹窗内无文字选区的复制快捷键通过 `copy-item` 调用 `writeClipboardItems([item], false)`，保留列表多选状态。
+
+[主题色和分类顺序](../src/composables/useAppearance.js)通过 preload 分别读写 `clipboard-theme-color` 和 `clipboard-tab-order`。切换、排序和快捷键共用当前标签列表。重读时忽略失效标签，新增标签按默认顺序追加。
 
 [布局状态](../src/composables/useViewPreferences.js)区分保存的 `layout` 和实际显示的 `split`。仅主动选择写入 `clipboard-view-preferences`。[分隔线](../src/components/SplitHandle.vue)拖动时实时调整左栏，松开时保存 `splitPercent`（30～65，默认 40）。根容器宽度低于 720 px 时临时显示紧凑列表；重进插件或打开设置重读偏好，保存失败的选择保留到下次进入。布局变化不会调用 `doReload()`。列表在行高变化前记住首行、偏移比例和活动项可见性，更新后恢复位置。仅当记录未填满视口时因布局补页，暂停和重试仍由原查询控制。
 

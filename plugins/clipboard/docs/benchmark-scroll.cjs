@@ -9,7 +9,7 @@ async function move({ layout, kind, trace, fromTask }) {
   const list = document.querySelector('.clipboard-list')
   const rows = list.querySelectorAll('.clipboard-item')
   const split = layout === 'split'
-  const height = split ? 62 : 44
+  const height = split ? 52 : 44
   const anchor = 500
   const samples = []
   const writes = []

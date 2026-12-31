@@ -3,24 +3,20 @@ import { getFileIconType } from '@/utils/fileIcon'
 
 defineProps({
   item: { type: Object, required: true },
-  isExpanded: { type: Boolean, default: false },
-  isFavoriteTab: { type: Boolean, default: false }
+  isExpanded: { type: Boolean, default: false }
 })
 
-const emit = defineEmits(['toggle-expand', 'delete-favorite'])
+const emit = defineEmits(['toggle-expand'])
 </script>
 
 <template>
   <div class="item-content">
-    <div class="file-list" :class="{ collapsed: !isExpanded }">
+    <div class="file-list">
       <div
-        v-for="(file, idx) in item.files"
+        v-for="(file, idx) in (isExpanded ? item.files : item.files?.slice(0, 5))"
         :key="idx"
         class="file-item"
-        :class="{
-          hidden: !isExpanded && idx >= 5,
-          'file-not-exists': !file.exists
-        }"
+        :class="{ 'file-not-exists': file.exists === false }"
       >
         <span class="file-icon" :class="'icon-' + getFileIconType(file)">
           <!-- 文件夹 -->
@@ -86,51 +82,26 @@ const emit = defineEmits(['toggle-expand', 'delete-favorite'])
             <path d="M14 2v6h6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
         </span>
-        <span class="file-name">{{ file.name }}</span>
-        <span v-if="!file.exists" class="file-status">已删除</span>
+        <span class="file-name">{{ file.name }}<small>{{ file.path }}</small></span>
+        <span v-if="file.exists === false" class="file-status">已删除</span>
       </div>
     </div>
 
-    <div class="item-meta">
-      <span class="meta-time">{{ item.time }}</span>
-      <span v-if="item.appName" class="meta-app">{{ item.appName }}</span>
-      <button
-        v-if="item.files && item.files.length > 5"
-        class="expand-btn"
-        @click.stop="emit('toggle-expand')"
-      >
-        <span class="expand-icon">{{ isExpanded ? '▲' : '▼' }}</span>
-        <span>{{ isExpanded ? '收起' : '展开' }}</span>
-      </button>
-      <button
-        v-if="isFavoriteTab"
-        class="delete-btn"
-        @click.stop="emit('delete-favorite')"
-        title="删除收藏"
-      >
-        ✕
-      </button>
-      <span class="meta-count">{{ item.preview || `${item.fileCount} 个项目` }}</span>
-    </div>
+    <button v-if="item.files?.length > 5" type="button" class="expand-btn" :aria-expanded="isExpanded"
+      @click="emit('toggle-expand')">
+      {{ isExpanded ? '收起' : `展开全部 ${item.files.length} 项` }}
+    </button>
   </div>
 </template>
 
 <style scoped>
-.item-content {
-  padding: 5px 10px;
-}
-
 .file-item {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0;
+  padding: 6px 0;
   color: var(--text-primary);
   font-size: 14px;
-}
-
-.file-item.hidden {
-  display: none;
 }
 
 .file-item.file-not-exists {
@@ -168,9 +139,7 @@ const emit = defineEmits(['toggle-expand', 'delete-favorite'])
 
 .file-name {
   flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
 }
 
 .file-status {
@@ -182,76 +151,8 @@ const emit = defineEmits(['toggle-expand', 'delete-favorite'])
   flex-shrink: 0;
 }
 
-.item-meta {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  color: var(--text-tertiary);
-  font-size: 12px;
-  position: relative;
-}
-
-.meta-time {
-  flex: 1;
-}
-
-.meta-app {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 8px;
-  background: var(--bg-accent-light);
-  color: var(--primary-color);
-  border-radius: 4px;
-  font-size: 11px;
-  font-weight: 500;
-}
-
-.expand-btn {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  background: none;
-  border: none;
-  color: var(--primary-color);
-  cursor: pointer;
-  font-size: 12px;
-  padding: 4px 8px;
-  border-radius: 4px;
-  transition: background 0.2s;
-  position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
-}
-
-.expand-btn:hover {
-  background: var(--bg-accent-light);
-}
-
-.expand-icon {
-  font-size: 10px;
-}
-
-.delete-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin-left: auto;
-  padding: 4px 8px;
-  color: var(--text-tertiary);
-  background: none;
-  border: none;
-  border-radius: 4px;
-  cursor: pointer;
-  font-size: 16px;
-  transition: all 0.2s;
-}
-
-.delete-btn:hover {
-  color: var(--text-danger);
-  background: var(--bg-danger-light);
-}
-
-.meta-count {
+small {
+  display: block;
   color: var(--text-secondary);
 }
 </style>

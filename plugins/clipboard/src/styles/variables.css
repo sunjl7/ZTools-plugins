@@ -1,4 +1,8 @@
 :root {
+  color-scheme: light dark;
+  --panel-bg: #fff;
+  --panel-shadow: 0 16px 48px rgb(15 23 42 / 16%), 0 3px 8px rgb(15 23 42 / 8%);
+  --danger-fg: #b42332;
   --bg-app: transparent;
   --bg-surface: transparent;
   --bg-hover: rgba(245, 245, 245, 0.7);
@@ -9,6 +13,11 @@
   --bg-cancel-hover: rgba(232, 232, 232, 0.7);
   --primary-color: var(--plugin-primary-color, #1a73e8);
   --primary-hover: color-mix(in srgb, var(--plugin-primary-color, #1a73e8) 82%, black);
+  --code-font: ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Menlo, Consolas, monospace;
+  --code-bg: #f1f5f9;
+  --code-fg: #1e293b;
+  --code-muted: #475569;
+  --code-accent: #6d28d9;
   --text-primary: #333333;
   --text-secondary: #666666;
   --text-tertiary: #999999;
@@ -25,6 +34,8 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
+    --panel-bg: #25252c;
+    --danger-fg: #ff9097;
     --bg-app: transparent;
     --bg-surface: transparent;
     --bg-hover: rgba(50, 50, 70, 0.7);
@@ -35,6 +46,10 @@
     --bg-cancel-hover: rgba(64, 64, 64, 0.7);
     --primary-color: var(--plugin-primary-color, #4dabf7);
     --primary-hover: color-mix(in srgb, var(--plugin-primary-color, #4dabf7) 82%, black);
+    --code-bg: #111827;
+    --code-fg: #e2e8f0;
+    --code-muted: #94a3b8;
+    --code-accent: #c4b5fd;
     --text-primary: #e0e0e0;
     --text-secondary: #a0a0a0;
     --text-tertiary: #757575;

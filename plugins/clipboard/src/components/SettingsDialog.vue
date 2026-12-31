@@ -1,13 +1,33 @@
 <script setup>
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
+import LayoutSwitch from './LayoutSwitch.vue'
 
 const props = defineProps({
   show: { type: Boolean, default: false },
   preferences: { type: Object, default: null },
+  layout: { type: String, required: true },
+  hoverPreview: Boolean,
+  layoutNotice: { type: String, default: '' },
+  motion: { type: String, required: true },
+  rules: { type: Object, required: true },
+  cleanupError: String,
+  busy: Boolean,
   error: { type: String, default: '' }
 })
-const emit = defineEmits(['close', 'save-action', 'open-hotkey'])
+const emit = defineEmits(['close', 'save-action', 'choose-layout', 'choose-hover-preview', 'open-hotkey', 'motion', 'rules'])
 const dialog = ref(null)
+const days = ref('')
+const limit = ref('')
+const valid = computed(() => /^\d*$/.test(days.value) && Number(days.value) <= 3650 &&
+  /^\d*$/.test(limit.value) && Number(limit.value) <= 100000)
+const changed = computed(() => Number(days.value) !== props.rules.days || Number(limit.value) !== props.rules.limit)
+const motions = { off: '关闭', subtle: '轻柔', standard: '标准' }
+watch(() => [props.show, props.rules.days, props.rules.limit], ([show, nextDays, nextLimit], previous) => {
+  if (show && (!previous?.[0] || nextDays !== previous[1] || nextLimit !== previous[2])) {
+    days.value = String(nextDays || '')
+    limit.value = String(nextLimit || '')
+  }
+})
 const triggers = [
   { key: 'doubleClick', label: '鼠标双击' },
   { key: 'enter', label: '按回车键' }
@@ -34,6 +54,8 @@ watch(() => props.show, syncDialog, { flush: 'post' })
   <dialog
     ref="dialog"
     class="settings-dialog"
+    :inert="!show"
+    :aria-hidden="!show"
     aria-labelledby="clipboard-settings-title"
     @cancel.prevent="emit('close')"
     @click.self="emit('close')"
@@ -49,6 +71,31 @@ watch(() => props.show, syncDialog, { flush: 'post' })
         </button>
       </header>
       <div class="settings-rows">
+        <div class="settings-row">
+          <span>显示布局</span>
+          <LayoutSwitch :layout="layout" @choose="emit('choose-layout', $event)" />
+        </div>
+        <p v-if="layoutNotice" class="layout-notice" role="status">{{ layoutNotice }}</p>
+        <div v-if="layout === 'split'" class="settings-row">
+          <div>
+            <span id="hover-label">悬停预览</span>
+            <p id="hover-hint" class="rule-hint">移出记录后恢复当前选择的预览。</p>
+          </div>
+          <div class="action-choices" role="group" aria-labelledby="hover-label" aria-describedby="hover-hint">
+            <button v-for="enabled in [false, true]" :key="String(enabled)" type="button"
+              :aria-pressed="hoverPreview === enabled" @click="emit('choose-hover-preview', enabled)">
+              {{ enabled ? '开启' : '关闭' }}
+            </button>
+          </div>
+        </div>
+        <div class="settings-row">
+          <span>界面动画</span>
+          <div class="action-choices" role="group" aria-label="界面动画">
+            <button v-for="(label, key) in motions" :key="key" type="button"
+              :aria-pressed="motion === key" @click="emit('motion', key)">{{ label }}</button>
+          </div>
+        </div>
+        <p class="reduced-note layout-notice">系统已开启减少动态效果，动画已暂停。</p>
         <div v-for="trigger in triggers" :key="trigger.key" class="settings-row">
           <span :id="`clipboard-action-${trigger.key}`">{{ trigger.label }}</span>
           <div class="action-choices" role="group" :aria-labelledby="`clipboard-action-${trigger.key}`">
@@ -74,6 +121,25 @@ watch(() => props.show, syncDialog, { flush: 'post' })
           </button>
         </div>
         <p v-if="error" class="settings-error" role="alert">{{ error }}</p>
+        <form class="retention-form" @submit.prevent="valid && changed && !busy && emit('rules', { days: Number(days), limit: Number(limit) })">
+          <div class="settings-row">
+            <h3>历史记录</h3>
+            <button class="apply-btn" type="submit" :disabled="!valid || !changed || busy">
+              {{ changed ? '应用规则' : rules.days || rules.limit ? '已启用' : '未启用' }}
+            </button>
+          </div>
+          <div class="rule-fields">
+            <label>自动过期
+              <span><input v-model.trim="days" inputmode="numeric" placeholder="永不过期" aria-label="自动过期" /> 天</span>
+            </label>
+            <label>最大保留数量
+              <span><input v-model.trim="limit" inputmode="numeric" placeholder="不限数量" aria-label="最大保留数量" /> 条</span>
+            </label>
+          </div>
+          <p v-if="!valid" class="settings-error" role="alert">请输入整数：天数 0–3650，数量 0–100000。</p>
+          <p v-else class="rule-hint">留空或填 0 即不限制。置顶和收藏不计入数量，也不会被自动清理。</p>
+          <p v-if="cleanupError" class="settings-error" role="alert">{{ cleanupError }}</p>
+        </form>
       </div>
     </div>
   </dialog>
@@ -81,15 +147,15 @@ watch(() => props.show, syncDialog, { flush: 'post' })
 
 <style scoped>
 .settings-dialog {
-  width: min(370px, calc(100% - 32px));
+  width: min(420px, calc(100% - 32px));
   max-height: calc(100% - 32px);
   margin: auto;
   padding: 0;
   border: 1px solid var(--border-color);
-  border-radius: 12px;
-  background: #fff;
+  border-radius: 16px;
+  background: var(--panel-bg);
   color: var(--text-primary);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+  box-shadow: var(--panel-shadow);
 }
 
 .settings-dialog::backdrop {
@@ -99,13 +165,18 @@ watch(() => props.show, syncDialog, { flush: 'post' })
 .settings-header,
 .settings-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
 }
 
 .settings-header {
-  padding: 12px 16px;
+  position: sticky;
+  top: 0;
+  background: var(--panel-bg);
+  z-index: 1;
+  padding: 12px 20px;
   border-bottom: 1px solid var(--border-color);
 }
 
@@ -117,8 +188,9 @@ watch(() => props.show, syncDialog, { flush: 'post' })
 
 .settings-rows {
   display: grid;
-  gap: 12px;
-  padding: 14px 16px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding: 14px 20px 16px;
   font-size: 14px;
 }
 
@@ -154,6 +226,7 @@ watch(() => props.show, syncDialog, { flush: 'post' })
   padding: 2px;
   border: 1px solid var(--border-color);
   border-radius: 8px;
+  background: var(--bg-hover-light);
 }
 
 .action-choices button:hover,
@@ -163,7 +236,9 @@ watch(() => props.show, syncDialog, { flush: 'post' })
 }
 
 .action-choices button[aria-pressed='true'] {
-  background: var(--bg-accent-light);
+  background: var(--panel-bg);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 12%);
+  font-weight: 600;
   color: var(--primary-color);
 }
 
@@ -174,10 +249,40 @@ watch(() => props.show, syncDialog, { flush: 'post' })
   outline-offset: 2px;
 }
 
-.hotkey-row {
-  padding-top: 12px;
+.retention-form {
+  padding-top: 10px;
   border-top: 1px solid var(--border-color);
 }
+
+h3 { font-size: 14px; }
+.apply-btn {
+  padding: 6px 12px;
+  font: inherit;
+  font-size: 13px;
+  border: none;
+  border-radius: 7px;
+  background: var(--bg-accent-light);
+  color: var(--primary-color);
+  cursor: pointer;
+}
+.apply-btn:enabled:hover { background: var(--primary-color); color: var(--panel-bg); }
+.apply-btn:disabled { color: var(--text-secondary); background: var(--bg-hover-light); cursor: default; }
+.rule-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 8px 0; }
+.rule-fields label { min-width: 0; font-size: 13px; }
+.rule-fields span {
+  display: flex;
+  align-items: center;
+  color: var(--text-secondary);
+  margin-top: 6px;
+  padding: 7px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+}
+.rule-fields input { font: inherit; background: none; color: var(--text-primary); width: 100%; min-width: 0; border: none; outline: none; }
+.rule-fields span:focus-within, .apply-btn:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }
+.rule-hint { color: var(--text-secondary); font-size: 12px; line-height: 1.6; }
+.reduced-note { display: none; }
+@media (prefers-reduced-motion: reduce) { .reduced-note { display: block; } }
 
 .hotkey-btn {
   gap: 4px;
@@ -185,15 +290,20 @@ watch(() => props.show, syncDialog, { flush: 'post' })
   color: var(--primary-color);
 }
 
-.settings-error {
-  margin: 0;
-  color: var(--text-danger);
+.layout-notice {
+  color: var(--text-secondary);
   font-size: 12px;
 }
 
-@media (prefers-color-scheme: dark) {
-  .settings-dialog {
-    background: #25252c;
-  }
+.settings-error {
+  margin: 0;
+  color: var(--danger-fg);
+  font-size: 12px;
+}
+
+@media (max-width: 400px) {
+  .settings-rows { padding: 12px; font-size: 13px; }
+  .settings-header { padding: 10px 12px; }
+  .action-choices button { padding: 4px 7px; }
 }
 </style>

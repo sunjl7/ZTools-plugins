@@ -1,20 +1,29 @@
 <script setup>
-import { ref, computed, nextTick, onMounted, onUnmounted, watch } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { TAB_DEFINITIONS } from '@/constants'
 import { useFavorites } from '@/composables/useFavorites'
 import { useClipboardData } from '@/composables/useClipboardData'
-import { useSelection } from '@/composables/useSelection'
+import { useClipboardChanges } from '@/composables/useClipboardChanges'
+import { useClipboardActions } from '@/composables/useClipboardActions'
+import { useHistoryCleanup } from '@/composables/useHistoryCleanup'
+import { useSearchInput } from '@/composables/useSearchInput'
+import { isCompositionKey, useSelection } from '@/composables/useSelection'
+import { useViewPreferences } from '@/composables/useViewPreferences'
+import { provideRecordClock } from '@/composables/useRecordTime'
 import { useContextMenu } from '@/composables/useContextMenu'
 import { useFavoriteDialog } from '@/composables/useFavoriteDialog'
 import { supportsMultiSelectClipboard } from '@/utils/appVersion'
-import { buildClipboardPayload } from '@/utils/clipboardPayload'
+import { hasNativeTextSelection } from '@/utils/nativeCopy'
 import TabBar from '@/components/TabBar.vue'
 import ClipboardList from '@/components/ClipboardList.vue'
+import SplitHandle from '@/components/SplitHandle.vue'
+import RecordPreview from '@/components/RecordPreview.vue'
 import SideBar from '@/components/SideBar.vue'
 import ContextMenu from '@/components/ContextMenu.vue'
 import FavoriteDialog from '@/components/FavoriteDialog.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import SettingsDialog from '@/components/SettingsDialog.vue'
+import CleanupDialog from '@/components/CleanupDialog.vue'
 
 // ---- 状态 ----
 const activeTab = ref('all')
@@ -22,12 +31,31 @@ const searchText = ref('')
 const actionPreferences = ref(null)
 const showSettings = ref(false)
 const settingsError = ref('')
+const appRoot = ref(null)
+const showPreview = ref(false)
+const historyPreferences = window.clipboardHistoryPreferences
+const pins = ref(new Set())
+const motion = ref('standard')
+const { startClock, stopClock } = provideRecordClock()
+const dragPercent = ref(null)
+const {
+  layout, narrow, split, splitPercent, hoverPreview, layoutError,
+  resize, loadLayout, chooseLayout, chooseHoverPreview, chooseSplitPercent
+} = useViewPreferences(window.clipboardViewPreferences)
+const layoutNotice = computed(() => layoutError.value ||
+  (narrow.value && layout.value === 'split' ? '窗口较窄，已暂用单列' : ''))
+let appResizeObserver
+let pluginActive = true
+let disposed = false
+let favoritesLoaded = false
+let awaitingFirstEnter = true
+let composing = false
 
 const getCurrentAppVersion = () => {
   try {
     return window.ztools.getAppVersion()
-  } catch (error) {
-    console.error('获取 ZTools 版本失败:', error)
+  } catch {
+    console.error('获取 ZTools 版本失败')
     return ''
   }
 }
@@ -49,7 +77,7 @@ const showMultiSelectUpgradeNotice = () => {
   } else if (typeof window.ztools.showNotification === 'function') {
     window.ztools.showNotification(message)
   } else {
-    console.warn(message)
+    console.warn('多选复制需要升级 ZTools')
   }
 }
 
@@ -59,9 +87,9 @@ const {
 } = useFavorites()
 
 const {
-  loading, loadingMore, hasMore, expandedItems, filteredData,
-  toggleExpand, fetchClipboardHistory, loadMore, reload
-} = useClipboardData(activeTab, searchText, favorites)
+  loading, loadingMore, hasMore, pauseReason, unconfirmedEmpty, expandedItems, filteredData,
+  toggleExpand, scheduleSearch, isSearchScheduled, cancelQuery, stopAppending, loadMore, continueSearch, reload, refreshHistory
+} = useClipboardData(activeTab, searchText, favorites, () => clipboardListRef.value?.needsMore(), pins)
 
 // tabs 计算属性（带收藏数量）
 const tabs = computed(() =>
@@ -70,35 +98,22 @@ const tabs = computed(() =>
   )
 )
 
-const isSuccessfulWrite = (result) => result === true || result?.success === true
+const { write, deleteHistory, actionError, resetActionNotice } = useClipboardActions(window.ztools.clipboard)
 
 // 将当前选择写入剪贴板
 const writeClipboardItems = async (items, shouldPaste = true) => {
-  if (!items.length) return
+  if (!pluginActive || loading.value || !items.length) return
+  const visible = new Set(filteredData.value)
+  if (writeBlocked.value || items.some(item => !visible.has(item))) {
+    window.ztools.showToast?.(historyDirty.value ? '历史已变更，请先刷新。' : '记录已失效，请重新选择。', { type: 'warning' })
+    return
+  }
   if (items.length > 1 && !supportsMultiSelect.value) {
     showMultiSelectUpgradeNotice()
     return
   }
 
-  try {
-    let result
-    if (items.length === 1 && activeTab.value !== 'favorite') {
-      result = await window.ztools.clipboard.write(items[0].id, shouldPaste)
-    } else {
-      const payload = buildClipboardPayload(items)
-      if (!payload) {
-        console.error('无法合并选中的剪贴板内容')
-        return
-      }
-      result = await window.ztools.clipboard.writeContent(payload, shouldPaste)
-    }
-
-    if (!isSuccessfulWrite(result)) {
-      console.error('写入剪贴板失败:', result)
-    }
-  } catch (error) {
-    console.error('复制失败:', error)
-  }
+  await write(items, { fromFavorites: activeTab.value === 'favorite', shouldPaste })
 }
 
 const showDeleteConfirm = ref(false)
@@ -112,10 +127,47 @@ const handleDeleteSelected = (items) => {
 }
 
 const {
-  activeIndex, selectedItemSet, selectedCount, clipboardListRef, resetSelection,
+  activeIndex, selectedItems, selectedItemSet, selectedCount, selectionInvalid, clipboardListRef, resetSelection,
   handleItemClick, handleContextSelection, handleDoubleClick,
   handleKeydown, handleToggleClick, copySelected, pasteSelected
 } = useSelection(filteredData, tabs, activeTab, writeClipboardItems, handleDeleteSelected, actionPreferences)
+
+const activeRecord = computed(() => filteredData.value[activeIndex.value])
+const hoveredRecord = ref(null)
+const previewRecord = computed(() => hoveredRecord.value ?? activeRecord.value)
+
+function clearHover() {
+  hoveredRecord.value = null
+}
+
+function previewOnHover(item) {
+  if (!item) return clearHover()
+  if (!pluginActive || isAnyModalOpen.value || contextMenu.value.show || hoveredRecord.value === item) return
+  // 保留在预览区拖选的文字，避免鼠标经过列表时使原生复制失效。
+  if (!hasNativeTextSelection()) hoveredRecord.value = item
+}
+
+let closingPreview
+watch([split, activeRecord], () => {
+  closingPreview?.finish()
+  showPreview.value = false
+})
+
+// 先解除原生模态和焦点约束，淡出期间仅保留画面。布局切换和退出插件立即卸载。
+function leavePreview(surface, done) {
+  if (!surface.open || split.value || !pluginActive) return done()
+  surface.close()
+  surface.inert = true
+  surface.setAttribute('aria-hidden', 'true')
+  const fade = surface.getAnimations().find(animation => animation.transitionProperty === 'opacity')
+  if (!fade) return done()
+  closingPreview = fade
+  const finish = () => {
+    if (closingPreview === fade) closingPreview = null
+    done()
+  }
+  fade.finished.then(finish, finish)
+}
 
 watch(selectedCount, (count, previousCount = 0) => {
   if (count > 1 && previousCount <= 1 && !supportsMultiSelect.value) {
@@ -124,6 +176,10 @@ watch(selectedCount, (count, previousCount = 0) => {
 })
 
 const { contextMenu, showContextMenu, hideContextMenu } = useContextMenu()
+const canFavorite = computed(() => {
+  const item = contextMenu.value.item
+  return item?.type === 'text' ? typeof item.content === 'string' : ['image', 'file'].includes(item?.type)
+})
 const { favoriteDialog, openFavoriteDialog, confirmFavorite, cancelFavoriteDialog } = useFavoriteDialog()
 
 // ---- 事件处理 ----
@@ -141,22 +197,18 @@ const handleDeleteItem = () => {
 
 const handleDeleteConfirm = async () => {
   showDeleteConfirm.value = false
-  if (deleteTargetItems.value.length === 0) return
-
-  try {
-    if (deleteFromFavorites.value) {
-      await deleteFavorites(deleteTargetItems.value)
-    } else {
-      await Promise.all(
-        deleteTargetItems.value.map(item => window.ztools.clipboard.delete(item.id))
-      )
-    }
-    doReload()
-  } catch (error) {
-    console.error('删除失败:', error)
-  }
+  const targets = deleteTargetItems.value
+  const fromFavorites = deleteFromFavorites.value
   deleteTargetItems.value = []
   deleteFromFavorites.value = false
+  if (!targets.length) return
+
+  if (fromFavorites) {
+    await deleteFavorites(targets)
+    if (activeTab.value === 'favorite') doReload()
+  } else {
+    await changes.mutate(() => deleteHistory(targets))
+  }
 }
 
 const handleDeleteCancel = () => {
@@ -173,7 +225,7 @@ const handleOpenFavoriteDialog = () => {
 const handleDeleteFavorite = async (index) => {
   await deleteFavorite(index)
   if (activeTab.value === 'favorite') {
-    fetchClipboardHistory()
+    reload()
   }
 }
 
@@ -202,28 +254,35 @@ const deleteConfirmMessage = computed(() => {
     : '确定要删除这条剪贴板记录吗？'
 })
 
-const showClearConfirm = ref(false)
-
-const clearClipboard = async () => {
+function loadHistoryPreferences() {
+  if (!historyPreferences) return
   try {
-    await window.ztools.clipboard.clear()
-    doReload()
-  } catch (error) {
-    console.error('清空失败:', error)
+    pins.value = new Set(historyPreferences.readPins())
+    motion.value = historyPreferences.readMotion()
+  } catch {
+    settingsError.value = '置顶或动画设置读取失败。'
   }
 }
 
-const handleClearClick = () => {
-  showClearConfirm.value = true
+function togglePin() {
+  const item = contextMenu.value.item
+  hideContextMenu()
+  try {
+    pins.value = new Set(historyPreferences.togglePin(item.id))
+    doReload()
+    cleanup.schedule()
+  } catch {
+    window.ztools.showToast?.('置顶设置保存失败，请重试。', { type: 'warning' })
+  }
 }
 
-const handleClearConfirm = async () => {
-  showClearConfirm.value = false
-  await clearClipboard()
-}
-
-const handleClearCancel = () => {
-  showClearConfirm.value = false
+function chooseMotion(next) {
+  try {
+    motion.value = historyPreferences.saveMotion(next)
+    settingsError.value = ''
+  } catch {
+    settingsError.value = '动画设置保存失败，请重试。'
+  }
 }
 
 /**
@@ -233,8 +292,8 @@ const handleClearCancel = () => {
 const loadActionPreferences = () => {
   try {
     actionPreferences.value = window.clipboardActionPreferences.read()
-  } catch (error) {
-    console.error('读取剪贴板设置失败:', error)
+  } catch {
+    console.error('读取剪贴板设置失败')
     settingsError.value = '无法读取剪贴板设置。'
   }
 }
@@ -246,6 +305,9 @@ const loadActionPreferences = () => {
 const openSettings = () => {
   settingsError.value = ''
   loadActionPreferences()
+  loadLayout({ keepUnsaved: true })
+  cleanup.loadRules()
+  loadHistoryPreferences()
   showSettings.value = true
 }
 
@@ -259,8 +321,8 @@ const saveActionPreference = (trigger, action) => {
   settingsError.value = ''
   try {
     actionPreferences.value = window.clipboardActionPreferences.save(trigger, action)
-  } catch (error) {
-    console.error('保存剪贴板设置失败:', error)
+  } catch {
+    console.error('保存剪贴板设置失败')
     settingsError.value = '设置保存失败，请重试。'
   }
 }
@@ -275,25 +337,18 @@ const openHotkeySetting = () => {
       showSettings.value = false
       return
     }
-  } catch (error) {
-    console.error('打开全局快捷键设置失败:', error)
+  } catch {
+    console.error('打开全局快捷键设置失败')
   }
   settingsError.value = '无法直接打开。请在 ZTools 设置的「快捷键」中选择剪贴板。'
 }
 
 const doReload = () => {
+  if (!pluginActive) return
+  changes.reset()
   resetSelection()
+  hideContextMenu()
   reload(clipboardListRef)
-}
-
-const focusSearchInput = () => {
-  nextTick(() => {
-    try {
-      window.ztools.subInputFocus()
-    } catch (error) {
-      console.error('聚焦搜索框失败:', error)
-    }
-  })
 }
 
 /**
@@ -305,26 +360,134 @@ const closeSettings = () => {
   focusSearchInput()
 }
 
-const resetSearchAndFocus = async () => {
-  searchText.value = ''
+const handlePluginEnter = () => {
+  if (disposed) return
+  const firstEnter = awaitingFirstEnter
+  awaitingFirstEnter = false
+  pluginActive = true
+  startClock()
+  loadActionPreferences()
+  loadLayout()
+  loadHistoryPreferences()
+  cleanup.loadRules()
+  cleanup.schedule()
+  // 首次进入可能在读取收藏期间回放，由挂载流程统一完成首次查询与聚焦。
+  if (!favoritesLoaded) return
+  if (firstEnter) return focusSearchInput()
+  if (searchText.value) searchText.value = ''
+  else if (historyDirty.value && filteredData.value.length) changes.refreshNow()
+  else if (!loading.value) doReload()
+  focusSearchInput({ clear: true })
+}
+
+const handlePluginOut = () => {
+  if (disposed) return
+  awaitingFirstEnter = false
+  pluginActive = false
+  stopClock()
+  closingPreview?.finish()
+  cancelFocus()
+  resetActionNotice()
+  changes.reset(historyDirty.value)
+  endComposition()
+  cancelQuery()
+  showSettings.value = false
+  showPreview.value = false
+  clearHover()
+  cleanup.dismiss()
+}
+
+async function registerHostEvent(register) {
   try {
-    await window.ztools.setSubInputValue('')
-  } catch (error) {
-    console.error('清空搜索框失败:', error)
+    await register()
+  } catch {
+    console.error('注册插件事件失败')
   }
-  doReload()
-  focusSearchInput()
 }
 
 // ---- 监听 & 生命周期 ----
-watch(activeTab, doReload)
+watch([activeTab, searchText], resetActionNotice, { flush: 'sync' })
+const tabSlide = ref('')
+let pendingSlide = ''
+watch(activeTab, (next, previous) => {
+  const index = key => TAB_DEFINITIONS.findIndex(tab => tab.key === key)
+  pendingSlide = index(next) > index(previous) ? 'forward' : 'backward'
+  tabSlide.value = ''
+  doReload()
+}, { flush: 'sync' })
+
+// 等首批数据抵达再滑入，避免在慢查询的加载提示上提前播完动画。
+watch([activeTab, loading, () => filteredData.value.length], () => {
+  if (!pendingSlide || (loading.value && !filteredData.value.length)) return
+  if (motion.value !== 'off' && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    tabSlide.value = pendingSlide
+  }
+  pendingSlide = ''
+})
+watch(searchText, keyword => {
+  pendingSlide = ''
+  tabSlide.value = ''
+  if (!keyword) return doReload()
+  changes.reset()
+  resetSelection()
+  hideContextMenu()
+  // 收藏尚未按关键词过滤，输入时不自动选回原列表首条。
+  if (activeTab.value !== 'favorite') scheduleSearch(clipboardListRef)
+}, { flush: 'sync' })
+
+const startComposition = () => { composing = true }
+const endComposition = () => { composing = false }
 
 // 当对话框打开时，阻止全局键盘快捷键（如 Enter 粘贴）
 const isAnyModalOpen = computed(() =>
-  showSettings.value || showDeleteConfirm.value || showClearConfirm.value || favoriteDialog.value.show
+  showPreview.value || showSettings.value || showDeleteConfirm.value || !!cleanupRequest.value || favoriteDialog.value.show
 )
+const { focusSearchInput, cancelFocus } = useSearchInput(window.ztools, searchText, {
+  isActive: () => pluginActive,
+  isModalOpen: () => isAnyModalOpen.value
+})
+
+const changes = useClipboardChanges({
+  isActive: () => pluginActive && activeTab.value !== 'favorite',
+  isSearchScheduled,
+  canAutoRefresh: () => !searchText.value && !composing && !loading.value && !loadingMore.value &&
+    !pauseReason.value && selectedCount.value <= 1 && !selectionInvalid.value &&
+    !isAnyModalOpen.value && !contextMenu.value.show && !(split.value && previewRecord.value) &&
+    !hasNativeTextSelection() && clipboardListRef.value?.$el.scrollTop === 0,
+  refresh: (isCurrent, mode) => refreshHistory(
+    () => isCurrent() && !isAnyModalOpen.value && !contextMenu.value.show, mode, () => {
+      const ids = selectedItems.value.map(item => item.id)
+      const last = clipboardListRef.value?.lastVisibleId()
+      if (last != null) ids.push(last)
+      return ids
+    }
+  )
+})
+const historyDirty = computed(() => activeTab.value !== 'favorite' && changes.dirty.value)
+const cleanup = useHistoryCleanup({
+  host: window.ztools, preferences: historyPreferences, favorites, pins, changes,
+  paused: () => pluginActive && (isAnyModalOpen.value || contextMenu.value.show)
+})
+const { request: cleanupRequest, snapshot, rules, busy: cleanupBusy, error: cleanupError, backgroundError } = cleanup
+watch([split, hoverPreview, activeRecord, filteredData, searchText, isAnyModalOpen, () => contextMenu.value.show], clearHover)
+watch(() => favorites.value.length, cleanup.schedule)
+watch(historyDirty, dirty => { if (dirty) stopAppending() }, { flush: 'sync' })
+const writeBlocked = computed(() => historyDirty.value || selectionInvalid.value)
+const historyNotice = computed(() => {
+  if (historyDirty.value) return changes.notice.value
+  return selectionInvalid.value && filteredData.value.length ? '记录已失效，请重新选择' : ''
+})
 
 const handleGlobalKeydown = (event) => {
+  if (!pluginActive || composing || isCompositionKey(event)) return
+  clearHover()
+  if (event.key === ' ' && !event.ctrlKey && !event.metaKey && !event.altKey &&
+      !event.target?.closest?.('button, input, textarea, select, [contenteditable]') &&
+      !split.value && activeRecord.value && (showPreview.value || !isAnyModalOpen.value)) {
+    event.preventDefault()
+    if (!event.repeat) showPreview.value = !showPreview.value
+    return
+  }
   if (isAnyModalOpen.value) return
 
   if (
@@ -334,7 +497,7 @@ const handleGlobalKeydown = (event) => {
     event.key.toLowerCase() === 'f'
   ) {
     event.preventDefault()
-    focusSearchInput()
+    if (!event.repeat) focusSearchInput()
     return
   }
 
@@ -342,77 +505,146 @@ const handleGlobalKeydown = (event) => {
 }
 
 onMounted(async () => {
+  startClock()
   window.addEventListener('keydown', handleGlobalKeydown)
+  window.addEventListener('compositionstart', startComposition)
+  window.addEventListener('compositionend', endComposition)
+  window.addEventListener('blur', endComposition)
+  window.addEventListener('blur', clearHover)
   window.addEventListener('click', hideContextMenu)
+  resize(appRoot.value.clientWidth)
+  appResizeObserver = new ResizeObserver(([entry]) => resize(entry.contentRect.width))
+  appResizeObserver.observe(appRoot.value)
+  loadLayout()
+  loadHistoryPreferences()
 
   // 优先加载动作偏好，使首条记录出现时双击和回车已按用户设置运行。
   loadActionPreferences()
+  // 先接收进出事件，避免等待数据库或搜索框注册时漏掉退出。
+  registerHostEvent(() => window.ztools.onPluginOut(handlePluginOut))
+  registerHostEvent(() => window.ztools.onPluginEnter(handlePluginEnter))
   await loadFavorites()
-  fetchClipboardHistory()
-
-  await window.ztools.setSubInput((text) => {
-    searchText.value = text.text
-    doReload()
-  }, '搜索剪贴板内容...', true)
-
-  window.ztools.clipboard.onChange(() => doReload())
-  window.ztools.onPluginEnter(() => {
-    loadActionPreferences()
-    resetSearchAndFocus()
-  })
-  window.ztools.onPluginOut(() => {
-    showSettings.value = false
-  })
-  focusSearchInput()
+  if (disposed) return
+  favoritesLoaded = true
+  cleanup.start()
+  registerHostEvent(() => window.ztools.clipboard.onChange(() => {
+    if (disposed) return
+    cleanup.schedule()
+    if (activeTab.value !== 'favorite') changes.onChange()
+  }))
+  if (!pluginActive) return
+  reload()
+  focusSearchInput({ waitForEnter: awaitingFirstEnter })
 })
 
 onUnmounted(() => {
+  disposed = true
+  pluginActive = false
+  cancelFocus()
+  resetActionNotice()
+  changes.reset()
+  cleanup.stop()
+  cancelQuery()
+  appResizeObserver?.disconnect()
   window.removeEventListener('keydown', handleGlobalKeydown)
+  window.removeEventListener('compositionstart', startComposition)
+  window.removeEventListener('compositionend', endComposition)
+  window.removeEventListener('blur', endComposition)
+  window.removeEventListener('blur', clearHover)
   window.removeEventListener('click', hideContextMenu)
 })
 </script>
 
 <template>
-  <div class="clipboard-app">
-    <div class="main-content">
-      <TabBar
-        :active-tab="activeTab"
-        :favorite-count="favorites.length"
-        @update:active-tab="activeTab = $event"
-      />
+  <div ref="appRoot" class="clipboard-app" :data-motion="motion">
+    <TabBar
+      :active-tab="activeTab"
+      :favorite-count="favorites.length"
+      :layout="layout"
+      :narrow="narrow"
+      @choose-layout="chooseLayout"
+      @update:active-tab="activeTab = $event"
+    />
+    <p v-if="layoutNotice" class="layout-notice" role="status">{{ layoutNotice }}</p>
+    <main class="main-content" :data-slide="tabSlide || null"
+      :style="split ? { '--list-width': `${dragPercent ?? splitPercent}%` } : null">
       <ClipboardList
         ref="clipboardListRef"
+        @animationend.self="tabSlide = ''"
+        :split="split"
+        :hover-preview="split && hoverPreview"
         :items="filteredData"
         :loading="loading"
         :loading-more="loadingMore"
+        :history-dirty="historyDirty"
         :has-more="hasMore"
+        :pause-reason="pauseReason"
+        :unconfirmed-empty="unconfirmedEmpty"
         :active-index="activeIndex"
         :selected-items="selectedItemSet"
         :active-tab="activeTab"
-        :expanded-items="expandedItems"
+        @hover="previewOnHover"
         @select="handleItemClick"
         @toggle-selection="handleToggleClick"
         @dblclick="handleDoubleClick"
         @contextmenu="handleContextMenu"
-        @toggle-expand="toggleExpand"
         @delete-favorite="handleDeleteFavorite"
         @reorder-favorite="handleReorderFavorite"
         @load-more="loadMore"
+        @continue-search="continueSearch"
+        @show-text="activeTab = 'text'"
       />
-    </div>
+      <SplitHandle v-if="split" :percent="splitPercent" @resize="dragPercent = $event" @change="chooseSplitPercent" />
+      <Transition :css="false" @leave="leavePreview">
+        <RecordPreview
+          v-if="split || showPreview"
+          :key="split"
+          :split="split"
+          :item="previewRecord"
+          :hovering="previewRecord !== activeRecord"
+          :write-blocked="writeBlocked"
+          :expanded="expandedItems.has(previewRecord?.id)"
+          @copy-item="writeClipboardItems([$event], false)"
+          @toggle-expand="toggleExpand(previewRecord.id)"
+          @close="showPreview = false"
+        >
+          <p v-if="actionError" class="action-notice" role="alert">{{ actionError }}</p>
+        </RecordPreview>
+      </Transition>
+    </main>
+
+    <p v-if="actionError && !showPreview" class="action-notice" role="alert">{{ actionError }}</p>
 
     <SideBar
-      :selected-count="selectedCount"
+      :selected-count="loading ? 0 : selectedCount"
+      :write-blocked="writeBlocked"
+      :notice="historyNotice"
+      :can-refresh="changes.canRefresh.value && activeTab !== 'favorite'"
+      @refresh="changes.refreshNow()"
+      :split="split"
+      @preview="showPreview = true"
       @copy="copySelected"
       @paste="pasteSelected"
       @settings="openSettings"
-      @clear="handleClearClick"
+      :cleaning="cleanupBusy"
+      @clear="cleanup.present()"
     />
 
     <SettingsDialog
       :show="showSettings"
-      :preferences="actionPreferences"
+        :preferences="actionPreferences"
+        :layout="layout"
+        :hover-preview="hoverPreview"
+      :layout-notice="layoutNotice"
+      :motion="motion"
+      :rules="rules"
+      :cleanup-error="backgroundError"
+      :busy="cleanupBusy"
       :error="settingsError"
+      @motion="chooseMotion"
+        @rules="cleanup.present"
+        @choose-layout="chooseLayout"
+        @choose-hover-preview="chooseHoverPreview"
       @close="closeSettings"
       @save-action="saveActionPreference"
       @open-hotkey="openHotkeySetting"
@@ -422,7 +654,9 @@ onUnmounted(() => {
       :show="contextMenu.show"
       :x="contextMenu.x"
       :y="contextMenu.y"
-      :can-favorite="['text', 'image', 'file'].includes(contextMenu.item?.type)"
+      :can-favorite="canFavorite"
+      :pinned="contextMenu.item?.pinned"
+      @pin="togglePin"
       @favorite="handleOpenFavoriteDialog"
       @delete="handleDeleteItem"
     />
@@ -437,12 +671,15 @@ onUnmounted(() => {
       @cancel="cancelFavoriteDialog"
     />
 
-    <ConfirmDialog
-      :show="showClearConfirm"
-      title="清空剪贴板"
-      message="确定要清空所有剪贴板记录吗？此操作不可撤销。"
-      @confirm="handleClearConfirm"
-      @cancel="handleClearCancel"
+    <CleanupDialog
+      v-if="cleanupRequest"
+      :request="cleanupRequest"
+      :snapshot="snapshot"
+      :busy="cleanupBusy"
+      :error="cleanupError"
+      @confirm="cleanup.confirm"
+      @retry="cleanup.present(cleanupRequest.rules)"
+      @cancel="cleanup.dismiss"
     />
 
     <ConfirmDialog
@@ -458,19 +695,44 @@ onUnmounted(() => {
 <style scoped>
 .clipboard-app {
   display: flex;
+  flex-direction: column;
   width: 100%;
-  min-height: 100vh;
+  height: 100vh;
   background: var(--bg-app);
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  font-family: 'Segoe UI Variable Text', 'PingFang SC', 'Microsoft YaHei UI', 'Noto Sans CJK SC', sans-serif;
   color: var(--text-primary);
 }
 
 .main-content {
+  position: relative;
   flex: 1;
-  min-width: 0;
+  min-height: 0;
   display: flex;
-  flex-direction: column;
-  height: 100vh;
   overflow: hidden;
+}
+
+.layout-notice {
+  padding: 4px 12px;
+  background: var(--bg-accent-light);
+  color: var(--text-primary);
+  font-size: 12px;
+}
+
+.action-notice {
+  position: fixed;
+  bottom: 60px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10;
+  width: max-content;
+  max-width: calc(100% - 32px);
+  padding: 8px 12px;
+  border-radius: 8px;
+  color: var(--tooltip-text);
+  background: var(--tooltip-bg);
+  font-size: 13px;
+  line-height: 20px;
+  pointer-events: none;
+  user-select: none;
 }
 </style>

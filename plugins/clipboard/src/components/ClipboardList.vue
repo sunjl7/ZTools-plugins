@@ -1,44 +1,83 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useTextOverflow } from '@/composables/useTextOverflow'
-import TextItem from './items/TextItem.vue'
-import ImageItem from './items/ImageItem.vue'
-import FileItem from './items/FileItem.vue'
+import { TEXT_CATEGORY_LABELS } from '@/constants'
+import { useListLayout } from '@/composables/useListLayout'
+import RecordSummary from './RecordSummary.vue'
 
 const props = defineProps({
   items: { type: Array, required: true },
   loading: { type: Boolean, default: false },
   loadingMore: { type: Boolean, default: false },
+  historyDirty: { type: Boolean, default: false },
   hasMore: { type: Boolean, default: true },
+  pauseReason: { type: String, default: '' },
+  unconfirmedEmpty: { type: Boolean, default: false },
   activeIndex: { type: Number, default: -1 },
   selectedItems: { type: Set, default: () => new Set() },
   activeTab: { type: String, required: true },
-  expandedItems: { type: Set, default: () => new Set() }
+  hoverPreview: Boolean,
+  split: { type: Boolean, default: false }
 })
 
 const emit = defineEmits([
+  'hover',
   'select',
   'dblclick',
   'contextmenu',
   'load-more',
-  'toggle-expand',
+  'continue-search',
+  'show-text',
   'delete-favorite',
   'toggle-selection',
   'reorder-favorite'
 ])
 
 const listRef = ref(null)
-const textOverflow = useTextOverflow(listRef, props)
+const statusRef = ref(null)
+const categoryLabel = computed(() => TEXT_CATEGORY_LABELS[props.activeTab])
+const { isRestoredScroll, lastVisibleId } = useListLayout(listRef, props)
+// 未选中为 undefined，单选为 0，多选从 1 编号。每行只比较自己的值，避免整组选区变动使所有行失效。
+const selectionOrder = computed(() => {
+  const order = new Map()
+  const multiple = props.selectedItems.size > 1
+  for (const item of props.selectedItems) order.set(item, multiple ? order.size + 1 : 0)
+  return order
+})
 let listResizeObserver
 
-/**
- * 每次渲染后也检查剩余高度，首屏未填满或追加后仍在底部时继续补页。
- * @returns {void} 无返回值。
- */
-function checkLoadMore() {
+// 代码、链接以实际记录是否填满可视区为准，忽略下方的查找状态栏。
+function needsMore() {
   const list = listRef.value
-  if (!list?.clientHeight || !props.hasMore || props.loading || props.loadingMore) return
-  if (list.scrollHeight - list.scrollTop - list.clientHeight <= 100) emit('load-more')
+  if (!list?.clientHeight) return false
+  const threshold = categoryLabel.value ? (statusRef.value?.offsetHeight ?? 0) : 100
+  return list.scrollHeight - list.scrollTop - list.clientHeight <= threshold
+}
+
+defineExpose({ needsMore, lastVisibleId })
+
+const canLoadMore = computed(() => props.hasMore && !props.historyDirty && !props.loading && !props.loadingMore && !props.pauseReason)
+
+// 首屏未填满或追加后仍在底部时继续补页。
+function checkLoadMore() {
+  if (!canLoadMore.value) return
+  if (needsMore()) emit('load-more')
+}
+
+// 切换行高或调整窗口时只补未满一屏的记录，不使用滚动预取阈值。
+function checkFill() {
+  const list = listRef.value
+  if (!canLoadMore.value || !list?.clientHeight) return
+  const row = list.querySelector('.clipboard-item')
+  if (!row || row.getBoundingClientRect().height * props.items.length < list.clientHeight) emit('load-more')
+}
+
+function handleScroll() {
+  if (!isRestoredScroll()) checkLoadMore()
+}
+
+// 分栏切回紧凑时可能正好被限制在底部，此时继续向下滚不会再产生 scroll。
+function handleWheel(event) {
+  if (event.deltaY > 0 && !event.ctrlKey && canLoadMore.value && isRestoredScroll()) checkLoadMore()
 }
 
 watch(
@@ -46,8 +85,10 @@ watch(
   checkLoadMore,
   { flush: 'post' }
 )
+watch(() => props.split, checkFill, { flush: 'post' })
+watch(() => props.historyDirty, checkFill, { flush: 'post' })
 onMounted(() => {
-  listResizeObserver = new ResizeObserver(checkLoadMore)
+  listResizeObserver = new ResizeObserver(checkFill)
   listResizeObserver.observe(listRef.value)
 })
 onBeforeUnmount(() => listResizeObserver?.disconnect())
@@ -205,15 +246,18 @@ onBeforeUnmount(resetDragState)
   <div
     ref="listRef"
     class="clipboard-list"
+    :class="{ split }"
     role="listbox"
     aria-multiselectable="true"
-    @scroll="checkLoadMore"
+    @mousedown.capture="hoverPreview && emit('hover', null)"
+    @scroll="handleScroll"
+    @wheel.passive="handleWheel"
     @dragover="handleListDragOver"
     @dragleave="handleListDragLeave"
     @drop="handleDrop"
   >
     <!-- 空状态 -->
-    <div v-if="!loading && items.length === 0" class="empty-state">
+    <div v-if="!loading && !loadingMore && !pauseReason && !hasMore && !items.length" class="empty-state">
       <div class="empty-icon">
         <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
           <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"
@@ -226,16 +270,28 @@ onBeforeUnmount(resetDragState)
             stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
         </svg>
       </div>
-      <div class="empty-text">暂无剪贴板记录</div>
+      <div v-if="unconfirmedEmpty" class="empty-text" role="status">本次未读取到记录</div>
+      <div v-else class="empty-text">{{ categoryLabel ? `未找到${categoryLabel}` : '暂无剪贴板记录' }}</div>
+      <button v-if="unconfirmedEmpty" class="search-action" type="button" :disabled="historyDirty" @click="emit('continue-search')">
+        重试
+      </button>
+      <button v-else-if="categoryLabel" class="search-action" type="button" @click="emit('show-text')">
+        查看全部文本
+      </button>
     </div>
 
-    <!-- 列表项 -->
+    <!-- 同 ID 刷新可能替换记录，重排会改变事件下标；两者都要更新行。 -->
     <div
       v-for="(item, index) in items"
       :key="getItemKey(item, index)"
+      v-memo="[
+        item, index, activeIndex === index, selectionOrder.get(item),
+        activeTab, canReorder, hoverPreview, draggedIndex === index,
+        dropTargetIndex === index ? dropPosition : null
+      ]"
       class="clipboard-item"
       :class="{
-        selected: selectedItems.has(item),
+        selected: selectionOrder.has(item),
         active: activeIndex === index,
         'is-sortable': canReorder,
         'is-dragging': draggedIndex === index,
@@ -243,7 +299,9 @@ onBeforeUnmount(resetDragState)
         'drop-after': dropTargetIndex === index && dropPosition === 'after'
       }"
       role="option"
-      :aria-selected="selectedItems.has(item)"
+      :aria-selected="selectionOrder.has(item)"
+      @mousemove="hoverPreview && !$event.buttons && emit('hover', item)"
+      @mouseleave="hoverPreview && emit('hover', null)"
       @click="emit('select', $event, index)"
       @dblclick="handleRecordDoubleClick($event, index)"
       @contextmenu="emit('contextmenu', $event, item, index)"
@@ -253,12 +311,15 @@ onBeforeUnmount(resetDragState)
       <input
         class="selection-checkbox"
         type="checkbox"
-        :checked="selectedItems.has(item)"
+        :checked="selectionOrder.has(item)"
         :aria-label="`选择第 ${index + 1} 条记录`"
         @click.stop="emit('toggle-selection', $event, index)"
         @dblclick.stop
         @keydown.space.stop
       />
+      <span v-if="selectionOrder.get(item)" class="selection-order" aria-hidden="true">
+        {{ selectionOrder.get(item) }}
+      </span>
       <button
         v-if="canReorder"
         class="drag-handle"
@@ -282,36 +343,36 @@ onBeforeUnmount(resetDragState)
           <circle cx="11" cy="16" r="1.2" fill="currentColor" />
         </svg>
       </button>
-      <TextItem
-        v-if="item.type === 'text'"
-        :item="item"
-        :list-index="index"
-        :is-expanded="expandedItems.has(item.id)"
-        :needs-expand="textOverflow.get(item) === true"
-        :is-favorite-tab="activeTab === 'favorite'"
-        @toggle-expand="emit('toggle-expand', item.id)"
-        @delete-favorite="emit('delete-favorite', index)"
-      />
-      <ImageItem
-        v-else-if="item.type === 'image'"
-        :item="item"
-        :is-favorite-tab="activeTab === 'favorite'"
-        @delete-favorite="emit('delete-favorite', index)"
-      />
-      <FileItem
-        v-else-if="item.type === 'file'"
-        :item="item"
-        :is-expanded="expandedItems.has(item.id)"
-        :is-favorite-tab="activeTab === 'favorite'"
-        @toggle-expand="emit('toggle-expand', item.id)"
-        @delete-favorite="emit('delete-favorite', index)"
-      />
+      <RecordSummary :item="item" />
+      <button v-if="activeTab === 'favorite'" class="delete-btn" type="button"
+        title="删除收藏" aria-label="删除收藏" @click.stop="emit('delete-favorite', index)">
+        <svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <path d="M6 6l12 12M18 6 6 18" />
+        </svg>
+      </button>
     </div>
 
     <!-- 加载更多状态 -->
-    <div v-if="loadingMore" class="loading-more">
-      <div class="loading-more-spinner"></div>
-      <span class="loading-more-text">加载更多...</span>
+    <div
+      v-if="loading || loadingMore || pauseReason || (categoryLabel && items.length)"
+      ref="statusRef"
+      class="loading-more"
+      :class="{ 'load-error': pauseReason === 'error', 'first-page': !items.length }"
+      :role="pauseReason === 'error' ? 'alert' : 'status'"
+    >
+      <template v-if="loading || loadingMore">
+        <div class="loading-more-spinner"></div>
+        <span class="loading-more-text">{{ categoryLabel ? `正在查找${categoryLabel}…` : loading ? '正在更新…' : '加载更多...' }}</span>
+      </template>
+      <template v-else>
+        <span v-if="pauseReason === 'error'" class="loading-more-text">
+          {{ items.length ? '加载更多记录失败' : '读取剪贴板历史失败' }}
+        </span>
+        <span v-else-if="categoryLabel" class="loading-more-text">已找到 {{ items.length }} 条</span>
+        <button v-if="pauseReason" class="search-action" type="button" :disabled="historyDirty" @click="emit('continue-search')">
+          {{ pauseReason === 'error' ? '重试' : '继续查找' }}
+        </button>
+      </template>
     </div>
   </div>
 </template>
@@ -319,9 +380,19 @@ onBeforeUnmount(resetDragState)
 <style scoped>
 .clipboard-list {
   flex: 1;
+  min-width: 0;
+  container-type: inline-size;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 3px;
+  overflow-anchor: none;
+  padding: 0 6px;
+}
+
+.clipboard-list.split {
+  flex: 0 0 var(--list-width);
+  /* 给拖动热区留出空间，避免覆盖列表滚动条。 */
+  border-right: 6px solid transparent;
+  padding-right: 0;
 }
 
 .empty-state {
@@ -347,17 +418,56 @@ onBeforeUnmount(resetDragState)
 }
 
 .empty-text {
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
   font-size: 14px;
+}
+
+.empty-state .search-action {
+  margin-top: 12px;
+}
+
+.search-action {
+  border: 1px solid var(--border-color);
+  background: var(--bg-accent-light);
+  color: var(--primary-color);
+  padding: 6px 12px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.search-action:hover,
+.search-action:focus-visible {
+  border-color: currentColor;
 }
 
 .clipboard-item {
   position: relative;
-  padding-left: 30px;
+  display: flex;
+  align-items: center;
+  height: 44px;
+  padding: 0 10px 0 36px;
   background: var(--bg-surface);
   border-bottom: 1px solid var(--border-color);
   cursor: pointer;
 }
+
+.split .clipboard-item { height: 62px; }
+
+.delete-btn {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  margin-left: 4px;
+  padding: 5px;
+  border: none;
+  border-radius: 5px;
+  color: var(--text-secondary);
+  background: transparent;
+  cursor: pointer;
+}
+
+.delete-btn:hover { background: var(--bg-danger-light); color: var(--text-danger); }
 
 .clipboard-item.is-sortable {
   padding-left: 56px;
@@ -425,10 +535,10 @@ onBeforeUnmount(resetDragState)
   height: 20px;
 }
 
-.selection-checkbox {
+.selection-checkbox, .selection-order {
   position: absolute;
   top: 50%;
-  left: 7px;
+  left: 9px;
   width: 16px;
   height: 16px;
   margin: 0;
@@ -436,6 +546,26 @@ onBeforeUnmount(resetDragState)
   accent-color: var(--primary-color);
   cursor: pointer;
   z-index: 2;
+}
+
+.selection-order {
+  display: grid;
+  place-items: center;
+  left: 7px;
+  min-width: 20px;
+  width: auto;
+  height: 20px;
+  border-radius: 6px;
+  background: var(--primary-color);
+  color: var(--text-white);
+  font-size: 11px;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.selection-checkbox:focus-visible + .selection-order {
+  outline: 2px solid var(--primary-color);
+  outline-offset: 2px;
 }
 
 .clipboard-item:hover {
@@ -457,18 +587,34 @@ onBeforeUnmount(resetDragState)
 }
 
 .clipboard-item.active {
-  box-shadow: inset 0 0 0 2px var(--primary-color);
-  border-radius: 5px;
+  box-shadow: inset 0 0 0 1.5px var(--primary-color);
+  border-radius: 9px;
 }
 
 .loading-more {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
   gap: 12px;
   padding: 20px;
   background: var(--bg-surface);
   border-bottom: 1px solid var(--border-color);
+}
+
+.load-error.first-page {
+  flex-direction: column;
+  padding: 80px 20px;
+  border-bottom: 0;
+}
+
+/* 预取可能在距列表末尾 100 px 时失败，重试入口应在当前视口可见。 */
+.load-error:not(.first-page) {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border-color);
 }
 
 .loading-more-spinner {

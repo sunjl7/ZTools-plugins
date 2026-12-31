@@ -1,21 +1,50 @@
 <script setup>
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { TAB_DEFINITIONS } from '@/constants'
+import TextCategoryIcon from './TextCategoryIcon.vue'
+import LayoutSwitch from './LayoutSwitch.vue'
 
 const props = defineProps({
   activeTab: { type: String, required: true },
+  layout: { type: String, required: true },
+  narrow: { type: Boolean, default: false },
   favoriteCount: { type: Number, default: 0 }
 })
 
-const emit = defineEmits(['update:activeTab'])
+const emit = defineEmits(['update:activeTab', 'choose-layout'])
+const bar = ref(null)
+const indicator = ref(null)
+let observer
+
+function revealActiveTab() {
+  const active = bar.value?.querySelector('.active')
+  if (!active || !indicator.value) return
+  active.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  indicator.value.style.width = `${active.offsetWidth}px`
+  indicator.value.style.transform = `translateX(${active.offsetLeft}px)`
+}
+
+watch(() => [props.activeTab, props.favoriteCount], revealActiveTab, { flush: 'post' })
+onMounted(() => {
+  observer = new ResizeObserver(revealActiveTab)
+  observer.observe(bar.value)
+  revealActiveTab()
+})
+onBeforeUnmount(() => observer?.disconnect())
 </script>
 
 <template>
-  <div class="tab-bar">
-    <div
+  <header class="tab-header">
+  <div ref="bar" class="tab-bar" role="group" aria-label="剪贴板分类">
+    <span ref="indicator" class="tab-indicator" aria-hidden="true"></span>
+    <button
       v-for="tab in TAB_DEFINITIONS"
       :key="tab.key"
+      type="button"
       class="tab-item"
       :class="{ active: activeTab === tab.key }"
+      :aria-pressed="activeTab === tab.key"
+      @mousedown.prevent
       @click="emit('update:activeTab', tab.key)"
     >
       <span class="tab-icon">
@@ -40,6 +69,7 @@ const emit = defineEmits(['update:activeTab'])
             stroke-linecap="round"
             stroke-linejoin="round"/>
         </svg>
+        <TextCategoryIcon v-else-if="tab.key === 'code' || tab.key === 'link'" :kind="tab.key" />
         <!-- 图像图标 -->
         <svg v-else-if="tab.key === 'image'" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
           <rect x="3" y="3" width="18" height="18" rx="2" ry="2"
@@ -77,29 +107,73 @@ const emit = defineEmits(['update:activeTab'])
       </span>
       <span class="tab-label">{{ tab.label }}</span>
       <span v-if="tab.key === 'favorite' && favoriteCount" class="tab-count">({{ favoriteCount }})</span>
-    </div>
+    </button>
   </div>
+  <LayoutSwitch v-if="!narrow" :layout="layout" @choose="emit('choose-layout', $event)" />
+  </header>
 </template>
 
 <style scoped>
-.tab-bar {
-  flex-shrink: 0;
+.tab-header {
   display: flex;
-  background: var(--bg-surface);
+  align-items: center;
+  flex: none;
+  gap: 8px;
+  padding: 0 12px;
   border-bottom: 1px solid var(--border-color);
-  padding: 0 20px;
+}
+
+.tab-bar {
+  position: relative;
+  flex: 1;
+  display: flex;
+  overflow-x: auto;
+  background: var(--bg-surface);
+  height: 47px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-motion='standard'] .tab-bar { scroll-behavior: smooth; }
+}
+
+.tab-indicator {
+  position: absolute;
+  left: 0;
+  top: 7px;
+  height: 33px;
+  pointer-events: none;
+  border-radius: 9px;
+  background: var(--bg-accent-light);
+  transition: transform var(--motion-surface) cubic-bezier(.25, .8, .2, 1), width var(--motion-surface) var(--ease-out);
+}
+
+.tab-bar::-webkit-scrollbar {
+  height: 4px;
 }
 
 .tab-item {
+  position: relative;
   display: flex;
+  flex: none;
   align-items: center;
-  gap: 6px;
-  padding: 12px 16px;
+  white-space: nowrap;
+  gap: 4px;
+  padding: 0 clamp(7px, calc(4vw - 22px), 16px);
   cursor: pointer;
+  background: transparent;
+  border: none;
+  font-family: inherit;
+  font-weight: 500;
   color: var(--text-secondary);
   font-size: 14px;
-  border-bottom: 2px solid transparent;
-  transition: all 0.3s;
+  border-radius: 9px;
+  height: 33px;
+  margin-top: 7px;
+}
+
+.tab-item:focus-visible {
+  outline: 2px solid var(--primary-color);
+  outline-offset: -3px;
 }
 
 .tab-item:hover {
@@ -109,7 +183,7 @@ const emit = defineEmits(['update:activeTab'])
 
 .tab-item.active {
   color: var(--primary-color);
-  border-bottom-color: var(--primary-color);
+  background: transparent;
 }
 
 .tab-icon {

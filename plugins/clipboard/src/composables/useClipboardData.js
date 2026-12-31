@@ -1,4 +1,3 @@
-import { formatTime } from '../utils/format.js'
 import { nextTick, ref } from 'vue'
 import { getTextCategory } from '../utils/classifyText.js'
 import { PAGE_SIZE, TEXT_CATEGORY_LABELS, TEXT_CATEGORY_PAGE_LIMIT } from '../constants/index.js'
@@ -12,7 +11,6 @@ const transformClipboardItem = (item) => {
   const baseItem = {
     id: item.id,
     type: item.type,
-    time: formatTime(item.timestamp),
     timestamp: item.timestamp,
     appName: item.appName || null
   }
@@ -324,7 +322,6 @@ export function useClipboardData(activeTab, searchText, favorites, needsMore = c
     expandedItems,
     filteredData,
     toggleExpand,
-    fetchClipboardHistory,
     scheduleSearch,
     isSearchScheduled: () => searchTimer !== undefined,
     cancelQuery,

@@ -5,6 +5,18 @@ import {
   shouldUseNativeCopy
 } from '../utils/nativeCopy.js'
 
+// 部分输入法在确认候选词时已经结束组合，但键盘事件仍携带 229。
+export const isCompositionKey = event => event.isComposing || event.keyCode === 229 || event.which === 229
+
+// 历史刷新会重新创建对象。不能用行号替换丢失的记录，也不能把复用的 ID 当作原内容。
+function sameRecord(before, after) {
+  if (before?.id == null || !after || before.type !== after.type || before.content !== after.content) return false
+  if (before.type === 'text' && before.content == null) return before.preview === after.preview
+  if (before.type !== 'file') return true
+  return before.files?.length === after.files?.length &&
+    (before.files || []).every((file, index) => file.path === after.files[index].path)
+}
+
 /**
  * 管理列表选区，并按当前偏好执行双击和回车动作。
  * @param {import('vue').ComputedRef<Array>} filteredData
@@ -19,6 +31,7 @@ export function useSelection(filteredData, tabs, activeTab, writeItems, onDelete
   const activeItem = ref(null)
   const selectionAnchor = ref(null)
   const selectedItemSet = ref(new Set())
+  const selectionInvalid = ref(false)
   const clipboardListRef = ref(null)
 
   const activeIndex = computed(() => filteredData.value.indexOf(activeItem.value))
@@ -29,6 +42,7 @@ export function useSelection(filteredData, tabs, activeTab, writeItems, onDelete
   const selectedCount = computed(() => selectedItems.value.length)
 
   const replaceSelection = (items, active = items[0] || null, anchor = active) => {
+    selectionInvalid.value = false
     selectedItemSet.value = new Set(items)
     activeItem.value = active
     selectionAnchor.value = anchor
@@ -44,15 +58,27 @@ export function useSelection(filteredData, tabs, activeTab, writeItems, onDelete
     replaceSelection([])
   }
 
-  const syncSelection = (items) => {
-    if (items.length === 0) {
-      resetSelection()
-      return
-    }
-
+  const syncSelection = (items, previous) => {
+    if (!items.length) return resetSelection()
     const visibleItems = new Set(items)
     const retainedItems = [...selectedItemSet.value].filter(item => visibleItems.has(item))
+    if (activeTab.value !== 'favorite' && retainedItems.length < selectedItemSet.value.size) {
+      const byId = new Map()
+      for (const item of items) byId.set(item.id, byId.has(item.id) ? null : item)
+      const restore = item => {
+        const match = byId.get(item?.id)
+        return sameRecord(item, match) ? match : null
+      }
+      const restored = [...selectedItemSet.value].map(restore).filter(Boolean)
+      const active = restore(activeItem.value) || restored.at(-1) || null
+      const invalid = selectionInvalid.value || restored.length !== selectedItemSet.value.size
+      replaceSelection(restored, active, restore(selectionAnchor.value) || active)
+      // 只剩部分记录也要等用户重新确认，不能悄悄改为粘贴子集。
+      selectionInvalid.value = invalid
+      return
+    }
     if (retainedItems.length === 0) {
+      if (selectionInvalid.value || (previous?.length && activeTab.value !== 'favorite')) return
       replaceSelection([items[0]], items[0], items[0])
       return
     }
@@ -115,6 +141,7 @@ export function useSelection(filteredData, tabs, activeTab, writeItems, onDelete
     }
 
     selectedItemSet.value = nextSelection
+    selectionInvalid.value = false
     return true
   }
 
@@ -190,7 +217,7 @@ export function useSelection(filteredData, tabs, activeTab, writeItems, onDelete
   }
 
   const executeSelected = async (shouldPaste = true) => {
-    if (selectedItems.value.length > 0) {
+    if (!selectionInvalid.value && selectedItems.value.length > 0) {
       await writeItems(selectedItems.value, shouldPaste)
     }
   }
@@ -216,6 +243,8 @@ export function useSelection(filteredData, tabs, activeTab, writeItems, onDelete
    * @returns {void} 无返回值。
    */
   const handleKeydown = (event) => {
+    if (isCompositionKey(event)) return
+
     if (
       (event.metaKey || event.ctrlKey) &&
       !event.altKey &&
@@ -280,7 +309,8 @@ export function useSelection(filteredData, tabs, activeTab, writeItems, onDelete
       // 按钮和表单控件上的 Enter 应触发原生操作。
       if (event.target?.closest?.('button, select, input[type="checkbox"]')) return
       event.preventDefault()
-      executeSelected(actionPreferences?.value?.enter !== 'copy')
+      // 搜索期间按住回车，结果返回后也必须重新按键才执行。
+      if (!event.repeat) executeSelected(actionPreferences?.value?.enter !== 'copy')
       return
     }
 
@@ -296,6 +326,7 @@ export function useSelection(filteredData, tabs, activeTab, writeItems, onDelete
     activeIndex,
     selectedItems,
     selectedItemSet,
+    selectionInvalid,
     selectedCount,
     clipboardListRef,
     resetSelection,

@@ -53,6 +53,22 @@ test('Enter on a focused button keeps its native action', () => {
   assert.deepEqual(writes, [])
 })
 
+test('输入法确认、选词和长按回车不执行列表动作，下一次普通回车仍有效', () => {
+  const { selection, writes } = createSelection([{ type: 'text', content: '选中文本' }])
+  for (const event of [
+    { key: 'Enter', isComposing: true },
+    { key: 'Enter', keyCode: 229, isComposing: false },
+    { key: 'Enter', which: 229 },
+    { key: 'ArrowDown', isComposing: true }
+  ]) {
+    selection.handleKeydown({ ...event, preventDefault: () => assert.fail('不应拦截输入法按键') })
+  }
+  selection.handleKeydown({ key: 'Enter', repeat: true, preventDefault() {} })
+  assert.deepEqual(writes, [])
+  selection.handleKeydown({ key: 'Enter', preventDefault() {} })
+  assert.deepEqual(writes.map(write => write.shouldPaste), [true])
+})
+
 const withSelection = (selection, callback) => {
   const previousGetSelection = globalThis.getSelection
   globalThis.getSelection = () => selection
@@ -283,4 +299,44 @@ test('preserves click order when the list is reordered', async () => {
   await nextTick()
 
   assert.deepEqual(selection.selectedItems.value, [first, second])
+})
+
+test('原位刷新按 ID 恢复反向多选、活动项和 Shift 锚点，零值 ID 有效', async () => {
+  const rows = ids => ids.map(id => ({ id, type: 'text', content: String(id) }))
+  const { data, selection, writes } = createSelection(rows([0, 1, 2]))
+  selection.handleItemClick(clickEvent(), 2)
+  selection.handleItemClick(clickEvent({ shiftKey: true }), 0)
+  data.value = rows([3, 0, 1, 2])
+  await nextTick()
+  assert.equal(selection.activeIndex.value, 1)
+  assert.deepEqual(selection.selectedItems.value.map(item => item.id), [2, 1, 0])
+  selection.handleItemClick(clickEvent({ shiftKey: true }), 0)
+  await selection.copySelected()
+  assert.deepEqual(writes[0].selectedItems.map(item => item.id), [2, 1, 0, 3])
+})
+
+test('记录消失、ID 重复或内容改变时禁止误贴首条或剩余子集，重新选择后恢复', async () => {
+  const a = { id: 'a', type: 'text', content: '甲' }
+  const b = { id: 'b', type: 'text', content: '乙' }
+  for (const rows of [[b], [a, a, b], [{ ...a, content: '丙' }, b]]) {
+    const { data, selection, writes } = createSelection([a, b])
+    selection.toggleItem(1)
+    data.value = rows.map(item => ({ ...item }))
+    await nextTick()
+    assert.equal(selection.selectionInvalid.value, true)
+    assert.deepEqual(selection.selectedItems.value, [b])
+    await selection.pasteSelected()
+    assert.deepEqual(writes, [])
+    selection.handleItemClick(clickEvent(), rows.length - 1)
+    await selection.pasteSelected()
+    assert.equal(writes.length, 1)
+  }
+  const { data, selection, writes } = createSelection([a])
+  data.value = [b]
+  await nextTick()
+  data.value.push({ ...a })
+  await nextTick()
+  assert.equal(selection.activeIndex.value, -1)
+  await selection.pasteSelected()
+  assert.deepEqual(writes, [])
 })

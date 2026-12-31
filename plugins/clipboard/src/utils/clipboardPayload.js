@@ -35,9 +35,10 @@ export const buildClipboardPayload = (items) => {
   if (!items.every(item => item?.type === type)) return null
 
   if (type === 'text') {
+    if (items.some(item => typeof item.content !== 'string')) return null
     return {
       type: 'text',
-      content: items.map(item => String(item.content ?? '')).join('\n')
+      content: items.map(item => item.content).join('\n')
     }
   }
 

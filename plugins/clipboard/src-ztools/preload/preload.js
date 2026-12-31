@@ -1,12 +1,28 @@
-const electron = require("electron");
 const fs = require("fs/promises");
 const { createActionPreferences } = require("./action-preferences.js");
+const { createViewPreferences } = require("./view-preferences.js");
+const { createHistoryPreferences } = require("./history-preferences.js");
+
+// ZTools 3.3.0 在分发回调前会把参数对象写入当前插件窗口的控制台。
+// 仅这三种日志保留事件名，避免在 DevTools 中展开正文、路径或关键词。
+const inputLogs = new Set(['插件进入参数:', '子输入框变化:', '插件设置子输入框值:']);
+const log = window.console?.log;
+if (log) {
+    window.console.log = function (...args) {
+        if (inputLogs.has(args[0])) args.length = 1;
+        return log.apply(this, args);
+    };
+}
 
 window.clipboardActionPreferences = createActionPreferences(window.ztools.dbStorage);
-
-async function sleep(ms) {
-    return new Promise(resolve => setTimeout(resolve, ms));
-}
+window.clipboardViewPreferences = createViewPreferences(window.ztools.dbStorage);
+window.clipboardHistoryPreferences = createHistoryPreferences(window.ztools.dbStorage);
+// 仅在预览本地图片时查询字节数，列表加载不逐条访问文件系统。
+window.clipboardImageSize = imagePath => {
+    if (typeof imagePath !== 'string' || !/^(?:[a-z]:[\\/]|\/(?!\/))/i.test(imagePath)) return;
+    if (!/\.(?:png|jpe?g|gif|webp|bmp|svg|tiff?|avif|heic|ico)$/i.test(imagePath)) return;
+    return getImageSize(imagePath);
+};
 
 const MAX_TEXT_LENGTH = 5000;
 const MAX_FILE_ITEMS = 20;
@@ -80,22 +96,6 @@ async function mapHistoryItem(item) {
     return null;
 }
 
-window.ztools.onPluginEnter((param) => {
-    console.log("clipboard plugin enter", param);
-    setTimeout(() => {
-        try {
-            window.ztools.subInputFocus();
-        } catch (error) {
-            console.error('聚焦搜索框失败:', error);
-        }
-    }, 0);
-})
-
-window.ztools.setSubInput((details) => {
-    console.log('子输入框变化:', details)
-}, '搜索剪贴板')
-
-console.log('clipboard plugin preload.js');
 window.ztools.registerTool('search_history', async (params = {}) => {
     const query = typeof params.query === 'string' ? params.query.trim() : '';
     const type = normalizeToolType(params.type);

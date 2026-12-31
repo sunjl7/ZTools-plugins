@@ -6,13 +6,13 @@ const isSuccessful = result => result === true ||
   (result?.success === true && result.ok !== false && !result.error)
 
 // 每次操作只调用一个写入接口。即使宿主报错，目标窗口也可能已经收到粘贴。
-async function writeOnce(clipboard, items, { fromFavorites, shouldPaste }) {
+async function writeOnce(clipboard, items, { fromFavorites, shouldPaste, separator }) {
   try {
     let result
     if (items.length === 1 && !fromFavorites) {
       result = await clipboard.write(items[0].id, shouldPaste)
     } else {
-      const payload = buildClipboardPayload(items)
+      const payload = buildClipboardPayload(items, separator)
       if (!payload) {
         if (items.some(item => item.type === 'text' && typeof item.content !== 'string')) {
           return '部分记录只有摘要，请单独复制原记录。'

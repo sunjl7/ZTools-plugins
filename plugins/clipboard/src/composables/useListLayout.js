@@ -1,75 +1,87 @@
 import { watch } from 'vue'
 
-// 固定行高的列表以「行号 + 行内比例」为锚点。保留未取整的值，避免往返切换时
-// 被浏览器的像素取整、滚动上限或活动项的可见性约束永久改变原位置。
+// 列表的前 items.length 个子元素为记录，其余为加载提示。按实际偏移二分查找，
+// 让图像缩略图与普通记录使用不同高度，且不依赖滚动时的动画位移。
+function firstVisible(list, count, top) {
+  let low = 0, high = count
+  while (low < high) {
+    const mid = (low + high) >>> 1
+    const row = list.children[mid]
+    if (row.offsetTop + row.offsetHeight <= top) low = mid + 1
+    else high = mid
+  }
+  return low
+}
+
 export function useListLayout(listRef, props) {
   let anchor
   let restoredTop = null
 
-  function rowHeight() {
-    return listRef.value?.querySelector('.clipboard-item')?.getBoundingClientRect().height
-  }
-
   function lastVisibleId() {
     const list = listRef.value
     if (!list?.scrollTop) return
-    const end = Math.ceil((list.scrollTop + list.clientHeight) / rowHeight())
-    return props.items[Math.min(end, props.items.length) - 1]?.id
+    const last = firstVisible(list, props.items.length, list.scrollTop + list.clientHeight - 1)
+    return props.items[Math.min(last, props.items.length - 1)]?.id
   }
 
-  let historyTop = null
+  let historyAnchor
   watch(() => props.items, (items, previous) => {
     restoredTop = null
-    anchor = null
-    historyTop = null
-    const top = listRef.value?.scrollTop
-    if (!top || !previous.length || !items.length || props.activeTab === 'favorite') return
-    const height = rowHeight()
-    if (!height) return
+    anchor = historyAnchor = null
+    const list = listRef.value
+    if (!list?.scrollTop || !previous.length || !items.length || props.activeTab === 'favorite') return
 
-    // 刷新前记录首行在视口内的像素偏移。若它已被删除，尽量让下一条留在原位。
-    const first = Math.floor(top / height)
+    // 刷新前记录首个仍存在的可见 ID，刷新后保持它相对视口的位置。
+    const first = firstVisible(list, previous.length, list.scrollTop)
     const positions = new Map(items.map((item, index) => [item.id, index]))
     for (let index = first; index < previous.length; index++) {
       const id = previous[index]?.id
       if (id == null || !positions.has(id)) continue
-      historyTop = top + (positions.get(id) - index) * height
+      historyAnchor = { index: positions.get(id), offset: list.scrollTop - list.children[index].offsetTop }
       break
     }
   })
 
   watch(() => props.items, () => {
-    if (historyTop === null) return
-    listRef.value.scrollTop = historyTop
-    restoredTop = listRef.value.scrollTop
+    if (!historyAnchor) return
+    const list = listRef.value
+    list.scrollTop = list.children[historyAnchor.index].offsetTop + historyAnchor.offset
+    restoredTop = list.scrollTop
+    historyAnchor = null
   }, { flush: 'post' })
 
   watch(() => props.split, () => {
     const list = listRef.value
-    const height = rowHeight()
-    if (!height || !list.clientHeight) {
+    if (!list?.clientHeight || !props.items.length || !list.children.length || historyAnchor) {
       anchor = null
       return
     }
     if (restoredTop === list.scrollTop && anchor?.activeIndex === props.activeIndex) return
-    const top = props.activeIndex * height - list.scrollTop
+    const index = Math.min(firstVisible(list, props.items.length, list.scrollTop), props.items.length - 1)
+    const first = list.children[index]
+    const active = list.children[props.activeIndex]
+    const top = active?.offsetTop - list.scrollTop
+    const bottom = top + active?.offsetHeight
     anchor = {
-      position: list.scrollTop / height,
+      index, fraction: (list.scrollTop - first.offsetTop) / first.offsetHeight,
       activeIndex: props.activeIndex,
-      visible: top < list.clientHeight && top + height > 0,
-      fullyVisible: top >= 0 && top + height <= list.clientHeight
+      visible: top < list.clientHeight && bottom > 0,
+      fullyVisible: top >= 0 && bottom <= list.clientHeight
     }
   })
 
   watch(() => props.split, () => {
+    if (!anchor) return
     const list = listRef.value
-    const height = rowHeight()
-    if (!height || !anchor) return
-    let top = anchor.position * height
-    const activeTop = anchor.activeIndex * height
-    // 原先只露出一部分时，往返切换应能回到原来的像素位置。
-    if (anchor.visible && (anchor.fullyVisible || activeTop >= top + list.clientHeight || activeTop + height <= top)) {
-      top = Math.min(activeTop, Math.max(top, activeTop + height - list.clientHeight))
+    const first = list.children[anchor.index]
+    let top = first.offsetTop + anchor.fraction * first.offsetHeight
+    const active = list.children[anchor.activeIndex]
+    if (active && anchor.visible) {
+      const start = active.offsetTop
+      const end = start + active.offsetHeight
+      if (anchor.fullyVisible || start >= top + list.clientHeight || end <= top) {
+        top = Math.min(start, Math.max(top, end - list.clientHeight))
+      }
     }
     list.scrollTop = top
     restoredTop = list.scrollTop

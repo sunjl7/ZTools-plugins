@@ -5,6 +5,8 @@ import { useListLayout } from '@/composables/useListLayout'
 import RecordSummary from './RecordSummary.vue'
 
 const props = defineProps({
+  favorites: Array,
+  query: String,
   items: { type: Array, required: true },
   loading: { type: Boolean, default: false },
   loadingMore: { type: Boolean, default: false },
@@ -20,7 +22,7 @@ const props = defineProps({
 })
 
 const emit = defineEmits([
-  'hover',
+  'quick', 'edit', 'pin', 'hover',
   'select',
   'dblclick',
   'contextmenu',
@@ -32,6 +34,16 @@ const emit = defineEmits([
   'reorder-favorite'
 ])
 
+const stars = computed(() => {
+  const saved = new Set(props.favorites.map(starKey).filter(Boolean))
+  return new Set(props.items.filter(item => saved.has(starKey(item))))
+})
+function starKey(item) {
+  if (item.type === 'text') return typeof item.content === 'string' ? 't' + item.content : null
+  if (item.type === 'image') return item.imagePath && 'i' + item.imagePath
+  const paths = item.files?.map(f => f.path) || [item.filePath]
+  return paths.length && paths.every(Boolean) ? 'f' + JSON.stringify(paths) : null
+}
 const listRef = ref(null)
 const statusRef = ref(null)
 const categoryLabel = computed(() => TEXT_CATEGORY_LABELS[props.activeTab])
@@ -67,8 +79,8 @@ function checkLoadMore() {
 function checkFill() {
   const list = listRef.value
   if (!canLoadMore.value || !list?.clientHeight) return
-  const row = list.querySelector('.clipboard-item')
-  if (!row || row.getBoundingClientRect().height * props.items.length < list.clientHeight) emit('load-more')
+  const last = list.children[props.items.length - 1]
+  if (!last || last.offsetTop + last.offsetHeight < list.clientHeight) emit('load-more')
 }
 
 function handleScroll() {
@@ -246,7 +258,7 @@ onBeforeUnmount(resetDragState)
   <div
     ref="listRef"
     class="clipboard-list"
-    :class="{ split }"
+    :class="{ split, multi: selectedItems.size > 1 }"
     role="listbox"
     aria-multiselectable="true"
     @mousedown.capture="hoverPreview && emit('hover', null)"
@@ -271,7 +283,7 @@ onBeforeUnmount(resetDragState)
         </svg>
       </div>
       <div v-if="unconfirmedEmpty" class="empty-text" role="status">本次未读取到记录</div>
-      <div v-else class="empty-text">{{ categoryLabel ? `未找到${categoryLabel}` : '暂无剪贴板记录' }}</div>
+      <div v-else class="empty-text">{{ categoryLabel ? `未找到${categoryLabel}` : activeTab === 'favorite' ? '没有匹配的收藏' : '暂无剪贴板记录' }}</div>
       <button v-if="unconfirmedEmpty" class="search-action" type="button" :disabled="historyDirty" @click="emit('continue-search')">
         重试
       </button>
@@ -285,12 +297,13 @@ onBeforeUnmount(resetDragState)
       v-for="(item, index) in items"
       :key="getItemKey(item, index)"
       v-memo="[
-        item, index, activeIndex === index, selectionOrder.get(item),
+        item, index, query, stars.has(item), activeIndex === index, selectionOrder.get(item),
         activeTab, canReorder, hoverPreview, draggedIndex === index,
         dropTargetIndex === index ? dropPosition : null
       ]"
       class="clipboard-item"
       :class="{
+        'image-row': item.type === 'image',
         selected: selectionOrder.has(item),
         active: activeIndex === index,
         'is-sortable': canReorder,
@@ -343,7 +356,17 @@ onBeforeUnmount(resetDragState)
           <circle cx="11" cy="16" r="1.2" fill="currentColor" />
         </svg>
       </button>
-      <RecordSummary :item="item" />
+      <RecordSummary :item="item" :query="query" />
+      <div class="row-actions" @click.stop @dblclick.stop @mousedown.prevent>
+        <button v-if="activeTab === 'favorite'" title="编辑收藏" aria-label="编辑收藏" @click="emit('edit', item)">✎</button>
+        <template v-else>
+          <button class="star" :class="{ saved: stars.has(item) }" :title="stars.has(item) ? '已收藏' : '快速收藏'" @click="emit('quick', item)">{{ stars.has(item) ? '★' : '☆' }}</button>
+          <button :title="item.pinned ? '取消置顶' : '置顶'" @click="emit('pin', item)">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 3h10m-9 0 1 8-4 4h14l-4-4 1-8M12 15v6"/></svg>
+          </button>
+          <button title="更多" @click="emit('contextmenu', $event, item, index)">···</button>
+        </template>
+      </div>
       <button v-if="activeTab === 'favorite'" class="delete-btn" type="button"
         title="删除收藏" aria-label="删除收藏" @click.stop="emit('delete-favorite', index)">
         <svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
@@ -379,6 +402,7 @@ onBeforeUnmount(resetDragState)
 
 <style scoped>
 .clipboard-list {
+  position: relative;
   flex: 1;
   min-width: 0;
   container-type: inline-size;
@@ -452,7 +476,8 @@ onBeforeUnmount(resetDragState)
   cursor: pointer;
 }
 
-.split .clipboard-item { height: 62px; }
+.split .clipboard-item { height: 52px; }
+.clipboard-list .clipboard-item.image-row { height: 104px; }
 
 .delete-btn {
   flex: none;

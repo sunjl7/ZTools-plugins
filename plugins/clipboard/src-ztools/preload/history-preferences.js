@@ -36,9 +36,9 @@ function createHistoryPreferences(storage) {
         },
         readRules: () => validateRules(storage.getItem(RULES_KEY) ?? { days: 0, limit: 0 }),
         saveRules: value => save(RULES_KEY, validateRules(value)),
-        readMotion: () => storage.getItem(MOTION_KEY) ?? 'standard',
+        readMotion: () => storage.getItem(MOTION_KEY) ?? 'system',
         saveMotion(value) {
-            if (!['standard', 'subtle', 'off'].includes(value)) throw new TypeError('动画设置无效');
+            if (!['system', 'standard', 'subtle', 'off'].includes(value)) throw new TypeError('动画设置无效');
             return save(MOTION_KEY, value);
         }
     };

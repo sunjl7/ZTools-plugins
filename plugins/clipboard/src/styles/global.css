@@ -21,7 +21,7 @@ html, body {
   --ease-out: cubic-bezier(.22, .78, .22, 1);
   --motion-fast: 130ms;
   --motion-surface: 250ms;
-  --motion-slide: 185ms;
+  --motion-slide: 270ms;
   --slide-distance: 18px;
   --motion-distance: 8px;
   --motion-scale: .975;
@@ -43,9 +43,7 @@ html, body {
 
 .clipboard-app button:enabled:active { scale: var(--motion-scale); }
 .settings-btn svg { transition: rotate var(--motion-surface) var(--ease-out); }
-@media (prefers-reduced-motion: no-preference) {
-  .clipboard-app[data-motion='standard'] .settings-btn:enabled:hover svg { rotate: 30deg; }
-}
+.clipboard-app[data-motion='standard'] .settings-btn:enabled:hover svg { rotate: 30deg; }
 .clipboard-app :is(dialog[open]:not(.settings-dialog, .record-preview), .dialog-content, .context-menu) {
   animation: surface-in var(--motion-surface) var(--ease-out);
 }
@@ -83,10 +81,10 @@ dialog.settings-dialog:not([open]) {
 .main-content[data-slide='forward'] { --slide-from: var(--slide-distance); }
 .main-content[data-slide='backward'] { --slide-from: calc(-1 * var(--slide-distance)); }
 .main-content[data-slide] :is(.clipboard-list, aside .preview-content) {
-  animation: tab-slide var(--motion-slide) var(--ease-out);
+  animation: tab-slide var(--motion-slide) cubic-bezier(.18, .8, .24, 1);
 }
 @keyframes tab-slide {
-  from { opacity: .3; translate: var(--slide-from) 0; }
+  from { opacity: .55; translate: var(--slide-from) 0; }
   to { opacity: 1; translate: 0 0; }
 }
 
@@ -100,11 +98,4 @@ dialog.settings-dialog:not([open]) {
   animation: none !important;
   transition: none !important;
   --motion-scale: 1;
-}
-@media (prefers-reduced-motion: reduce) {
-  .clipboard-app *, .clipboard-app dialog::backdrop, .split-handle::before, .split-handle::after {
-    animation: none !important;
-    transition: none !important;
-    --motion-scale: 1;
-  }
 }

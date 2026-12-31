@@ -20,6 +20,7 @@ const surface = ref(null)
 const body = ref(null)
 const wrap = ref(false)
 const time = useRecordTime(props)
+const source = computed(() => props.item?.appName || props.item?.bundleId)
 const category = computed(() => props.item && getTextCategory(props.item))
 const isCode = computed(() => category.value?.kind === 'code')
 const label = computed(() => {
@@ -30,6 +31,15 @@ const label = computed(() => {
 })
 
 // 弹窗打开时全局快捷键暂停；分栏仍由列表处理有序多选复制。
+async function openLink() {
+  try {
+    if (category.value.kind !== 'link') return
+    const url = new URL(props.item.content.trim())
+    if (!['http:', 'https:'].includes(url.protocol)) return
+    await window.ztools.shellOpenExternal(url.href)
+  } catch { window.ztools.showToast?.('无法打开链接') }
+}
+
 function copyCode(event) {
   if (props.split || !isCode.value || shouldUseNativeCopy(event)) return
   event.preventDefault()
@@ -53,10 +63,9 @@ watch(() => props.item, () => {
     <div v-if="item" class="preview-content">
       <header :class="{ 'code-header': isCode }">
         <h2>{{ label }}</h2>
-        <span v-if="hovering" class="hover-label">悬停预览</span>
+        <span v-if="hovering" class="hover-label">悬停预览 · 未选中</span>
         <span v-if="item.type === 'text'">{{ item.content == null ? '仅摘要' : `${item.content.length} 字符` }}</span>
         <span v-else-if="item.type === 'file'">{{ item.files?.length || 0 }} 个项目</span>
-        <span v-else>{{ time }}</span>
         <template v-if="isCode && !hovering">
           <button type="button" class="code-action" :aria-pressed="wrap" @click="wrap = !wrap">
             <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -78,16 +87,32 @@ watch(() => props.item, () => {
           </svg>
         </button>
       </header>
-      <div ref="body" class="preview-body" :class="{ 'code-body': isCode, 'image-body': item.type === 'image' }">
+      <div ref="body" class="preview-body" :class="{ 'code-body': isCode, 'image-body': item.type === 'image', 'link-body': category.kind === 'link' }">
         <p v-if="item.remark" class="remark">{{ item.remark }}</p>
-        <p v-if="category.hostname" class="domain">{{ category.hostname }}</p>
+        <div v-if="category.kind === 'link'" class="link-heading">
+          <svg class="site-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" />
+            <ellipse cx="12" cy="12" rx="4" ry="9" />
+            <path d="M3 12h18" />
+          </svg>
+          <span class="domain" dir="ltr">{{ category.host }}</span>
+          <button type="button" class="open-link" aria-label="打开链接" title="打开链接" @click="openLink">
+            <span>打开链接</span>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M6 18 18 6M7 6h11v11" />
+            </svg>
+          </button>
+        </div>
         <ImageItem v-if="item.type === 'image'" :item="item" />
         <FileItem v-else-if="item.type === 'file'" :item="item" :is-expanded="expanded"
           @toggle-expand="emit('toggle-expand')" />
         <TextItem v-else :item="item" :is-code="isCode" :wrap="wrap"
           :is-expanded="expanded" @toggle-expand="emit('toggle-expand')" />
       </div>
-      <footer v-if="item.type !== 'image' && time">{{ time }}</footer>
+      <footer v-if="source || time" :class="{ 'image-footer': item.type === 'image' }">
+        <span v-if="source" class="source" :title="source">{{ source }}</span>
+        <time v-if="time">{{ time }}</time>
+      </footer>
     </div>
     <p v-else class="empty-preview">选择记录后在此预览</p>
     <!-- 模态预览打开时，提示也需位于对话框内。 -->
@@ -114,6 +139,7 @@ dialog {
 
 dialog::backdrop { background: var(--overlay-color); }
 .preview-content { height: 100%; display: flex; flex-direction: column; }
+.preview-content:has(.code-header) { container-type: inline-size; }
 
 header, footer {
   display: flex;
@@ -126,6 +152,8 @@ header, footer {
 
 h2 { margin-right: auto; font-size: 15px; color: var(--text-primary); }
 footer { justify-content: flex-end; border-top: 1px solid var(--border-color); }
+.source { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: auto; }
+time { flex: none; }
 footer, header span { font-variant-numeric: tabular-nums; }
 
 .preview-body {
@@ -138,8 +166,72 @@ footer, header span { font-variant-numeric: tabular-nums; }
   line-height: 1.65;
 }
 
-.remark, .domain { margin-bottom: 12px; font-weight: 600; }
-.domain { color: var(--primary-color); }
+.remark { margin-bottom: 12px; font-weight: 600; }
+.link-body { container-type: inline-size; }
+.link-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 2px 0 12px;
+}
+.link-heading svg {
+  flex: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+}
+.site-icon {
+  width: 32px;
+  height: 32px;
+  padding: 6px;
+  border-radius: 9px;
+  color: var(--primary-color);
+  background: var(--bg-accent-light);
+}
+.domain {
+  flex: 1;
+  min-width: 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.open-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  width: auto;
+  height: 30px;
+  padding: 0 9px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  color: var(--primary-color);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  user-select: none;
+}
+.open-link svg { width: 14px; height: 14px; stroke-width: 2; }
+.open-link:enabled:hover { background: var(--bg-accent-light); }
+.link-body :deep(.preview-text) {
+  border-radius: 9px;
+  padding: 11px 13px;
+  color: var(--text-secondary);
+  background: var(--bg-hover);
+  font-size: 13px;
+  line-height: 1.7;
+  direction: ltr;
+}
+@container (max-width: 280px) {
+  .link-heading { gap: 6px; }
+  .site-icon { display: none; }
+  .domain { font-size: 14px; }
+  .open-link { padding-inline: 7px; }
+  .open-link span { display: none; }
+}
 .empty-preview { padding: 48px 0; text-align: center; font-size: 14px; color: var(--text-secondary); }
 
 button {
@@ -158,12 +250,19 @@ button:disabled { opacity: .5; cursor: default; }
 button:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }
 
 .code-header { flex-wrap: wrap; gap: 6px; }
+header:has(.hover-label) { flex-wrap: wrap; }
 .code-header h2 { margin-right: 0; }
 .code-header span { margin-right: auto; }
 .hover-label { color: var(--primary-color); }
 .code-body, .image-body { display: flex; flex-direction: column; }
 .code-body .remark, .image-body .remark { flex: none; }
-.image-body { padding-bottom: 12px; container-type: inline-size; }
+.image-body { padding-bottom: 6px; }
+.image-footer {
+  padding-block: 6px 9px;
+  border-top: 0;
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
 
 /* 预览使用深色阅读区，摘要和顶部按钮仍跟随界面主题。 */
 .code-body {
@@ -203,7 +302,9 @@ button:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 
   box-shadow: inset 0 0 0 1px currentColor;
 }
 
-@media (max-width: 420px) {
+@container (max-width: 340px) {
+  .code-header h2 { margin-right: auto; }
+  .code-header span:not(.hover-label) { display: none; }
   .code-header { gap: 4px; padding-inline: 10px; }
   .code-action { padding-inline: 4px; }
   .code-action svg { display: none; }

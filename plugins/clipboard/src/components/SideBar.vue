@@ -1,19 +1,31 @@
 <script setup>
+import { ref, watch } from 'vue'
+const separator = defineModel('separator')
+const choice = ref('\n')
+const custom = ref('')
+watch([choice, custom], () => { separator.value = choice.value === 'custom' ? custom.value : choice.value })
 defineProps({
+  target: String, mergeText: Boolean, enterCopy: Boolean,
   selectedCount: { type: Number, default: 0 },
   notice: { type: String, default: '' },
   canRefresh: { type: Boolean, default: false },
-  cleaning: Boolean,
   writeBlocked: { type: Boolean, default: false },
   split: { type: Boolean, default: false }
 })
-const emit = defineEmits(['preview', 'copy', 'paste', 'settings', 'clear', 'refresh'])
+const emit = defineEmits(['preview', 'copy', 'paste', 'settings', 'cancel-selection', 'refresh'])
 </script>
 
 <template>
   <footer class="action-bar">
     <span v-if="selectedCount > 1" class="selection-count">已选 {{ selectedCount }} 项</span>
-    <span v-else-if="!notice" class="key-hint">↑ ↓ 选择　← → 切换分类</span>
+    <span v-else-if="!notice && target" class="target">{{ enterCopy ? '回车复制' : '回车粘贴' }} · {{ target }}</span>
+    <template v-if="selectedCount > 1 && !notice">
+      <select v-if="mergeText" v-model="choice" aria-label="合并分隔符">
+        <option :value="'\n'">换行</option><option :value="' '">空格</option><option value=",">逗号</option><option value="custom">自定义</option>
+      </select>
+      <input v-if="mergeText && choice === 'custom'" aria-label="自定义分隔符" v-model="custom" maxlength="32" placeholder="无分隔">
+      <button @click="emit('cancel-selection')">取消</button>
+    </template>
     <span v-if="notice" class="history-notice" role="status">
       <button v-if="canRefresh" type="button" :aria-label="notice" :title="notice" @click="emit('refresh')">
         <span>{{ notice }}</span><span aria-hidden="true">刷新</span>
@@ -28,17 +40,10 @@ const emit = defineEmits(['preview', 'copy', 'paste', 'settings', 'clear', 'refr
       <span class="key-hint">空格预览</span>
     </button>
     <div class="actions">
-      <button type="button" class="settings-btn" aria-label="剪贴板设置" aria-haspopup="dialog"
-        title="剪贴板设置" @click="emit('settings')">
+      <button type="button" class="settings-btn" aria-label="剪贴板设置" title="剪贴板设置 (Ctrl / ⌘ K)" @click="emit('settings')">
         <svg viewBox="0 0 24 24" aria-hidden="true">
-          <circle cx="12" cy="12" r="3" />
-          <path d="M9.7 3h4.6l.5 2.2 1.7 1 2.2-.7 2.3 4-1.7 1.5v2l1.7 1.5-2.3 4-2.2-.7-1.7 1-.5 2.2H9.7l-.5-2.2-1.7-1-2.2.7-2.3-4 1.7-1.5v-2L3 9.5l2.3-4 2.2.7 1.7-1z" />
-        </svg>
-      </button>
-      <button type="button" class="clear-btn" aria-label="按时间清理历史" aria-haspopup="dialog" :disabled="cleaning"
-        title="按时间清理历史" @click="emit('clear')">
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M6 6v15h12V6M10 10v7m4-7v7" />
+          <path d="M10 1.8h4L15 5l2 .9 3.1-.7 2 3.5-2.2 2.3v2l2.2 2.3-2 3.5-3.1-.7-2 .9-1 3.2h-4L9 19l-2-.9-3.1.7-2-3.5L4.1 13v-2L1.9 8.7l2-3.5 3.1.7L9 5Z" />
+          <circle cx="12" cy="12" r="3.5" />
         </svg>
       </button>
       <button type="button" class="copy-btn" :disabled="!selectedCount || writeBlocked"
@@ -50,6 +55,11 @@ const emit = defineEmits(['preview', 'copy', 'paste', 'settings', 'clear', 'refr
 </template>
 
 <style scoped>
+.target { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; flex:1; min-width:0 }
+.actions, .selection-count, .preview-btn { flex:none }
+input { width:74px }
+@media(max-width:560px) { .action-bar {flex-wrap:wrap} .target {min-width:80px} }
+
 .action-bar, .actions, button {
   display: flex;
   align-items: center;
@@ -103,7 +113,6 @@ svg {
 button:enabled:hover { background: var(--bg-hover); }
 button:disabled { opacity: .5; cursor: default; }
 button:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 1px; }
-.clear-btn:enabled:hover { color: var(--text-danger); background: var(--bg-danger-light); }
 
 .copy-btn, .paste-btn {
   padding: 0 16px;

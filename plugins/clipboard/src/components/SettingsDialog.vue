@@ -1,5 +1,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
+import { themes } from '@/composables/useAppearance'
+import { TAB_DEFINITIONS } from '@/constants'
 import LayoutSwitch from './LayoutSwitch.vue'
 
 const props = defineProps({
@@ -8,20 +10,25 @@ const props = defineProps({
   layout: { type: String, required: true },
   hoverPreview: Boolean,
   layoutNotice: { type: String, default: '' },
+  theme: { type: String, required: true },
+  tabs: { type: Array, required: true },
   motion: { type: String, required: true },
   rules: { type: Object, required: true },
   cleanupError: String,
   busy: Boolean,
   error: { type: String, default: '' }
 })
-const emit = defineEmits(['close', 'save-action', 'choose-layout', 'choose-hover-preview', 'open-hotkey', 'motion', 'rules'])
+const emit = defineEmits(['close', 'save-action', 'choose-layout', 'choose-hover-preview', 'open-hotkey', 'motion', 'rules', 'theme', 'reorder', 'cleanup'])
 const dialog = ref(null)
+const changedOrder = computed(() => props.tabs.some((tab, i) => tab.key !== TAB_DEFINITIONS[i].key))
+const custom = computed(() => !themes.some(entry => entry.color === props.theme))
+const themeName = computed(() => themes.find(entry => entry.color === props.theme)?.name ?? props.theme)
 const days = ref('')
 const limit = ref('')
 const valid = computed(() => /^\d*$/.test(days.value) && Number(days.value) <= 3650 &&
   /^\d*$/.test(limit.value) && Number(limit.value) <= 100000)
 const changed = computed(() => Number(days.value) !== props.rules.days || Number(limit.value) !== props.rules.limit)
-const motions = { off: '关闭', subtle: '轻柔', standard: '标准' }
+const motions = { system: '跟随系统', off: '关闭', subtle: '轻柔', standard: '标准' }
 watch(() => [props.show, props.rules.days, props.rules.limit], ([show, nextDays, nextLimit], previous) => {
   if (show && (!previous?.[0] || nextDays !== previous[1] || nextLimit !== previous[2])) {
     days.value = String(nextDays || '')
@@ -43,7 +50,10 @@ const actions = [
  * @returns {void} 无返回值。
  */
 function syncDialog(visible) {
-  if (visible && !dialog.value.open) dialog.value.showModal()
+  if (visible && !dialog.value.open) {
+    dialog.value.showModal()
+    dialog.value.scrollTop = 0
+  }
   if (!visible && dialog.value.open) dialog.value.close()
 }
 
@@ -71,11 +81,34 @@ watch(() => props.show, syncDialog, { flush: 'post' })
         </button>
       </header>
       <div class="settings-rows">
+        <div class="settings-row theme-row">
+          <span>主题色 <small>{{ themeName }}</small></span>
+          <div class="palette" role="group" aria-label="主题色">
+            <button v-for="entry in themes" :key="entry.color" type="button" class="swatch"
+              :style="{ '--light': entry.color, '--dark': entry.dark }"
+              :aria-label="entry.name" :title="entry.name" :aria-pressed="entry.color === theme"
+              @click="emit('theme', entry.color)">
+              <svg v-if="entry.color === theme" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="m3 8 3 3 7-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+              </svg>
+            </button>
+            <label class="swatch custom" title="自定义颜色" :class="{ chosen: custom }">
+              <input type="color" aria-label="自定义主题色" :value="theme" @change="emit('theme', $event.target.value)" />
+            </label>
+          </div>
+        </div>
+        <p v-if="layoutNotice" class="layout-notice" role="status">{{ layoutNotice }}</p>
         <div class="settings-row">
           <span>显示布局</span>
           <LayoutSwitch :layout="layout" @choose="emit('choose-layout', $event)" />
         </div>
-        <p v-if="layoutNotice" class="layout-notice" role="status">{{ layoutNotice }}</p>
+        <div class="settings-row">
+          <div>
+            <span>标签顺序</span>
+            <p class="rule-hint">拖动顶部标签排序，或聚焦标签后按 Alt + ← / →</p>
+          </div>
+          <button type="button" class="hotkey-btn" :disabled="!changedOrder" @click="emit('reorder', [])">恢复默认</button>
+        </div>
         <div v-if="layout === 'split'" class="settings-row">
           <div>
             <span id="hover-label">悬停预览</span>
@@ -95,7 +128,7 @@ watch(() => props.show, syncDialog, { flush: 'post' })
               :aria-pressed="motion === key" @click="emit('motion', key)">{{ label }}</button>
           </div>
         </div>
-        <p class="reduced-note layout-notice">系统已开启减少动态效果，动画已暂停。</p>
+        <p v-if="motion === 'system'" class="reduced-note layout-notice">系统已暂停动画。选择「轻柔」或「标准」可单独开启动画。</p>
         <div v-for="trigger in triggers" :key="trigger.key" class="settings-row">
           <span :id="`clipboard-action-${trigger.key}`">{{ trigger.label }}</span>
           <div class="action-choices" role="group" :aria-labelledby="`clipboard-action-${trigger.key}`">
@@ -124,6 +157,7 @@ watch(() => props.show, syncDialog, { flush: 'post' })
         <form class="retention-form" @submit.prevent="valid && changed && !busy && emit('rules', { days: Number(days), limit: Number(limit) })">
           <div class="settings-row">
             <h3>历史记录</h3>
+            <button type="button" class="hotkey-btn clear-btn" :disabled="busy" @click="emit('cleanup')">按时间清理历史</button>
             <button class="apply-btn" type="submit" :disabled="!valid || !changed || busy">
               {{ changed ? '应用规则' : rules.days || rules.limit ? '已启用' : '未启用' }}
             </button>
@@ -146,8 +180,33 @@ watch(() => props.show, syncDialog, { flush: 'post' })
 </template>
 
 <style scoped>
+.theme-row small { font-size: 12px; color: var(--primary-color); margin-left: 4px; }
+.palette { display: flex; align-items: center; gap: 9px; }
+.swatch {
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 50%;
+  background: var(--light);
+  color: var(--text-white);
+  cursor: pointer;
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+@media (prefers-color-scheme: dark) { .swatch { background: var(--dark); } }
+.swatch svg { width: 15px; }
+.swatch[aria-pressed=true], .chosen, .swatch:focus-within {
+  box-shadow: 0 0 0 2px var(--panel-bg), 0 0 0 3px var(--primary-color);
+}
+.swatch:hover { scale: 1.1; }
+.custom { background: conic-gradient(#d45f88, #ebae50, #48ae8d, #619be5, #9664bb, #d45f88); }
+.custom::after { content: ''; width: 14px; height: 14px; border-radius: 50%; background: var(--panel-bg); }
+.chosen::after { background: var(--primary-color); }
+.custom input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.hotkey-btn:disabled { cursor: default; color: var(--text-tertiary); opacity: .65; }
 .settings-dialog {
-  width: min(420px, calc(100% - 32px));
+  width: min(456px, calc(100% - 32px));
   max-height: calc(100% - 32px);
   margin: auto;
   padding: 0;

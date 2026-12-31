@@ -1,20 +1,39 @@
 <script setup>
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { TAB_DEFINITIONS } from '@/constants'
 import TextCategoryIcon from './TextCategoryIcon.vue'
 import LayoutSwitch from './LayoutSwitch.vue'
 
 const props = defineProps({
+  tabs: { type: Array, required: true },
   activeTab: { type: String, required: true },
   layout: { type: String, required: true },
   narrow: { type: Boolean, default: false },
   favoriteCount: { type: Number, default: 0 }
 })
 
-const emit = defineEmits(['update:activeTab', 'choose-layout'])
+const emit = defineEmits(['update:activeTab', 'choose-layout', 'reorder'])
 const bar = ref(null)
 const indicator = ref(null)
 let observer
+const dragged = ref(null)
+const target = ref(null)
+
+function move(from, to) {
+  if (from == null || from === to || to < 0 || to >= props.tabs.length) return
+  const keys = props.tabs.map(tab => tab.key)
+  keys.splice(to, 0, ...keys.splice(from, 1))
+  emit('reorder', keys)
+}
+
+function startDrag(event, index) {
+  dragged.value = index
+  event.dataTransfer.effectAllowed = 'move'
+  event.dataTransfer.setData('text/plain', props.tabs[index].label)
+}
+
+function endDrag() {
+  dragged.value = target.value = null
+}
 
 function revealActiveTab() {
   const active = bar.value?.querySelector('.active')
@@ -24,7 +43,7 @@ function revealActiveTab() {
   indicator.value.style.transform = `translateX(${active.offsetLeft}px)`
 }
 
-watch(() => [props.activeTab, props.favoriteCount], revealActiveTab, { flush: 'post' })
+watch(() => [props.tabs, props.activeTab, props.favoriteCount], revealActiveTab, { flush: 'post' })
 onMounted(() => {
   observer = new ResizeObserver(revealActiveTab)
   observer.observe(bar.value)
@@ -38,14 +57,22 @@ onBeforeUnmount(() => observer?.disconnect())
   <div ref="bar" class="tab-bar" role="group" aria-label="剪贴板分类">
     <span ref="indicator" class="tab-indicator" aria-hidden="true"></span>
     <button
-      v-for="tab in TAB_DEFINITIONS"
+      v-for="(tab, index) in tabs"
       :key="tab.key"
       type="button"
       class="tab-item"
-      :class="{ active: activeTab === tab.key }"
+      :class="{ active: activeTab === tab.key, dragging: dragged === index,
+        before: target === index && dragged > index, after: target === index && dragged < index }"
       :aria-pressed="activeTab === tab.key"
-      @mousedown.prevent
-      @click="emit('update:activeTab', tab.key)"
+      draggable="true"
+      :title="tab.label + ' · Ctrl / ⌘ ' + (index + 1) + ' · 拖动排序'"
+      @dragstart="startDrag($event, index)"
+      @dragover="dragged != null && ($event.preventDefault(), target = index)"
+      @drop.prevent="move(dragged, index); endDrag()"
+      @dragend="endDrag"
+      @keydown.alt.left.prevent.stop="move(index, index - 1)"
+      @keydown.alt.right.prevent.stop="move(index, index + 1)"
+      @click="$event.detail && $event.currentTarget.blur(); emit('update:activeTab', tab.key)"
     >
       <span class="tab-icon">
         <!-- 全部图标 -->
@@ -132,19 +159,17 @@ onBeforeUnmount(() => observer?.disconnect())
   height: 47px;
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  [data-motion='standard'] .tab-bar { scroll-behavior: smooth; }
-}
+[data-motion='standard'] .tab-bar { scroll-behavior: smooth; }
 
 .tab-indicator {
   position: absolute;
   left: 0;
-  top: 7px;
-  height: 33px;
+  bottom: 0;
+  height: 2px;
   pointer-events: none;
   border-radius: 9px;
-  background: var(--bg-accent-light);
-  transition: transform var(--motion-surface) cubic-bezier(.25, .8, .2, 1), width var(--motion-surface) var(--ease-out);
+  background: var(--primary-color);
+  transition: transform var(--motion-surface) cubic-bezier(.2, .85, .25, 1.06), width var(--motion-surface) var(--ease-out);
 }
 
 .tab-bar::-webkit-scrollbar {
@@ -159,6 +184,7 @@ onBeforeUnmount(() => observer?.disconnect())
   white-space: nowrap;
   gap: 4px;
   padding: 0 clamp(7px, calc(4vw - 22px), 16px);
+  user-select: none;
   cursor: pointer;
   background: transparent;
   border: none;
@@ -171,6 +197,9 @@ onBeforeUnmount(() => observer?.disconnect())
   margin-top: 7px;
 }
 
+.tab-item.dragging { opacity: .4 }
+.tab-item.before { box-shadow: inset 2px 0 var(--primary-color) }
+.tab-item.after { box-shadow: inset -2px 0 var(--primary-color) }
 .tab-item:focus-visible {
   outline: 2px solid var(--primary-color);
   outline-offset: -3px;
@@ -187,7 +216,7 @@ onBeforeUnmount(() => observer?.disconnect())
 }
 
 .tab-icon {
-  display: flex;
+  display: none;
   align-items: center;
   justify-content: center;
 }

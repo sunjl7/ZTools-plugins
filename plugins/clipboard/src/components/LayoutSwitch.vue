@@ -11,14 +11,14 @@ const layouts = [
   <div class="layout-switch" role="group" aria-label="显示布局">
     <button
       v-for="option in layouts" :key="option.key" type="button"
-      :aria-pressed="layout === option.key" :title="option.label"
+      :aria-pressed="layout === option.key" :title="option.label" :aria-label="option.label"
       @mousedown.prevent @click="emit('choose', option.key)"
     >
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path :d="option.path" />
       </svg>
-      {{ option.label }}
+      <span>{{ option.label }}</span>
     </button>
   </div>
 </template>

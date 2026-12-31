@@ -43,10 +43,14 @@ async function openClipboard(t, { records, favorites = [], deviceScaleFactor = 1
       },
       readRules: () => host.rules,
       saveRules: next => (host.rules = next),
-      readMotion: () => host.motion ?? 'standard',
+      readMotion: () => host.motion ?? 'system',
       saveMotion: next => (host.motion = next)
     }
     window.clipboardViewPreferences = {
+      readTheme: () => localStorage.theme,
+      saveTheme: value => (localStorage.theme = value),
+      readOrder: () => JSON.parse(localStorage.order || '[]'),
+      saveOrder(keys) { localStorage.order = JSON.stringify(keys); return keys },
       read: () => ({ layout: localStorage.layout, hoverPreview: localStorage.hoverPreview === 'true',
         splitPercent: Number(localStorage.splitPercent) || 40 }),
       save(layout, hoverPreview, splitPercent) {
@@ -94,6 +98,7 @@ async function openClipboard(t, { records, favorites = [], deviceScaleFactor = 1
   return page
 }
 
+
 const render = page => page.evaluate(() => new Promise(resolve => {
   requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
 }))
@@ -113,13 +118,14 @@ test('跨页置顶、按自定义日期清理和取消置顶：不漏页、不�
     document.querySelector('.clipboard-list').scrollTop = 900
   })
   await page.locator('[data-text-id="21"]').click({ button: 'right' })
-  await page.getByRole('button', { name: '置顶' }).click()
+  await page.locator('.context-menu').getByRole('button', { name: '置顶' }).click()
   const first = page.locator('.clipboard-item').first()
   await first.locator('.pin-icon').waitFor()
   assert.equal(await first.locator('.content-text').innerText(), '记录21')
   await page.evaluate(() => { document.querySelector('.clipboard-list').scrollTop = 900 })
   await page.locator('[data-text-id="30"]').waitFor()
   assert.equal(await page.locator('[data-text-id="21"]').count(), 1)
+  await page.locator('.settings-btn').click()
   await page.locator('.clear-btn').click()
   await page.locator('#cleanup-range').selectOption('custom')
   await page.getByLabel('开始日期').fill('2026-04-01')
@@ -130,7 +136,7 @@ test('跨页置顶、按自定义日期清理和取消置顶：不漏页、不�
   await page.waitForFunction(() => document.querySelectorAll('.clipboard-item').length === 4)
   assert.deepEqual(await page.evaluate(() => host.records.map(item => item.id)), [1, 2, 21, 90])
   await first.click({ button: 'right' })
-  await page.getByRole('button', { name: '取消置顶' }).click()
+  await page.locator('.context-menu').getByRole('button', { name: '取消置顶' }).click()
   await first.locator('.pin-icon').waitFor({ state: 'detached' })
   assert.deepEqual(await page.evaluate(() => host.pins), [])
 })
@@ -174,7 +180,7 @@ test('规则输入校验、取消与确认，退出插件后自动清理，普�
   assert.deepEqual(await page.evaluate(() => host.writes), [])
 })
 
-test('动画三档即时切换并记忆，窄窗深色设置无横向溢出，系统减少动态效果优先', async t => {
+test('动画四档即时切换并记忆，窄窗深色设置无横向溢出，仅跟随系统时响应减少动态效果', async t => {
   const page = await openClipboard(t)
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'no-preference' })
   await page.setViewportSize({ width: 360, height: 500 })
@@ -193,8 +199,16 @@ test('动画三档即时切换并记忆，窄窗深色设置无横向溢出，�
   assert.equal(await motion.getByText('关闭').getAttribute('aria-pressed'), 'true')
   await motion.getByText('标准').click()
   await page.emulateMedia({ reducedMotion: 'reduce' })
+  assert.equal(await duration(), '0.25s')
+  await motion.getByText('轻柔').click()
+  assert.equal(await duration(), '0.12s')
+  assert.equal(await dialog.locator('.reduced-note').isVisible(), false)
+  await motion.getByText('跟随系统').click()
   assert.equal(await duration(), '0s')
-  assert.equal(await dialog.evaluate(el => getComputedStyle(el).animationName), 'none')
+  assert.equal(await dialog.locator('.reduced-note').isVisible(), true)
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.waitForSelector('[data-motion="standard"]')
+  assert.equal(await duration(), '0.25s')
 })
 
 test('设置和空格预览渐入渐出，分类指示器平移，首批数据按切换方向滑入', async t => {
@@ -411,7 +425,7 @@ test('收藏代码复制失败在预览内提示，保留焦点，退出重进�
 })
 
 test('收藏保存失败保留原备注和数量，重复确认只写一次，修改后重试只新增一条', async t => {
-  const original = { id: 0, type: 'text', content: '记录0', remark: '原收藏' }
+  const original = { id: 0, type: 'text', content: '不同正文', remark: '原收藏' }
   const page = await openClipboard(t, { records: historyRows(), favorites: [original] })
   await page.evaluate(() => {
     host.saves = []
@@ -441,7 +455,7 @@ test('收藏保存失败保留原备注和数量，重复确认只写一次，�
   await page.mouse.click(2, 2)
   assert.equal(await dialog.isVisible(), true)
   assert.deepEqual(await page.evaluate(() => host.saves), [['初始备注', '原收藏']])
-  await page.evaluate(() => host.finish({ ok: false, error: 'conflict' }))
+  await page.evaluate(() => host.finish({ ok: false, error: 'failed' }))
   await error.waitFor()
   assert.equal(await error.textContent(), '收藏保存失败，请重试。')
   assert.equal(await count.textContent(), '(1)')
@@ -564,7 +578,7 @@ test('预览、菜单、设置与搜索期间只提示，收藏不响应历史�
   assert.equal(await notifyBurst(page), 0)
   await page.locator('.clipboard-item').nth(4).click()
   await refresh.click()
-  await page.getByRole('button', { name: '剪贴板设置' }).click()
+  await page.locator('.settings-btn').click()
   assert.equal(await notifyBurst(page), 0)
   await page.keyboard.press('Escape')
   await refresh.click()
@@ -579,6 +593,8 @@ test('预览、菜单、设置与搜索期间只提示，收藏不响应历史�
   await page.getByRole('button', { name: /^收藏/ }).click()
   assert.equal(await notifyBurst(page), 0)
   assert.equal(await refresh.count(), 0)
+  assert.equal(await page.locator('.copy-btn').isEnabled(), false)
+  await page.evaluate(() => host.search('收藏'))
   assert.equal(await page.locator('.copy-btn').isEnabled(), true)
 })
 
@@ -698,6 +714,7 @@ test('逐条删除通知、延迟完成和按时间清理各合并为一次刷�
   assert.equal(await page.locator('.clipboard-item.active').count(), 0)
   await page.keyboard.press('Enter')
   assert.deepEqual(await page.evaluate(() => host.writes), [])
+  await page.locator('.settings-btn').click()
   await page.locator('.clear-btn').click()
   await page.locator('#cleanup-range').selectOption('all')
   await page.getByRole('button', { name: '删除 43 条' }).click()
@@ -1035,7 +1052,7 @@ test('分隔线拖动时实时调整，松开只保存一次，重开、键盘�
   assert.deepEqual(await page.evaluate(() => [host.queries.length, host.writes.length]), [1, 0])
 })
 
-test('紧凑与最窄分栏单行居中、时间靠右，不显示来源；旧收藏按时间戳刷新', async t => {
+test('紧凑与最窄分栏仅预览显示来源、时间靠右同排；旧收藏按时间戳刷新', async t => {
   const now = Date.now()
   const records = [
     { type: 'text', content: '一段很长的正文'.repeat(12) },
@@ -1048,7 +1065,8 @@ test('紧凑与最窄分栏单行居中、时间靠右，不显示来源；旧�
   const page = await openClipboard(t, { records, favorites })
   const rows = page.locator('.clipboard-item')
   const checkRows = async () => {
-    assert.doesNotMatch((await rows.allTextContents()).join(''), /测试来源|刚刚/)
+    assert.doesNotMatch((await rows.allTextContents()).join(''), /刚刚/)
+    assert.doesNotMatch((await rows.allTextContents()).join(''), /测试来源/)
     assert.ok(await rows.evaluateAll(items => items.every(row => {
       const rect = selector => row.querySelector(selector).getBoundingClientRect()
       const checkbox = rect('.selection-checkbox')
@@ -1071,12 +1089,12 @@ test('紧凑与最窄分栏单行居中、时间靠右，不显示来源；旧�
   await page.mouse.up()
   assert.equal(await page.locator('.clipboard-list').evaluate(el => el.offsetWidth), 216)
   await checkRows()
-  assert.doesNotMatch(await page.locator('aside').textContent(), /测试来源/)
+  assert.equal(await page.locator('aside footer .source').textContent(), '测试来源')
   await page.getByRole('button', { name: /^收藏/ }).click()
   await checkRows()
   await rows.last().click()
   assert.equal(await rows.last().locator('.meta-time').textContent(), '一天前')
-  assert.equal(await page.locator('aside footer').textContent(), '一天前')
+  assert.equal(await page.locator('aside footer time').textContent(), '一天前')
 })
 
 test('跨过本地零点，列表和分栏预览立即同步显示一天前，无需重读历史', async t => {
@@ -1119,7 +1137,7 @@ test('连续切换后保留列表、滚动、选区顺序、范围锚点、搜�
     assert.equal(await page.locator('.record-preview').count(), split ? 1 : 0)
     if (split) assert.equal(await page.locator('.preview-text').textContent(), 'const visible = 19;')
     assert.deepEqual(await list.locator('.selection-order').allTextContents(), ['3', '2', '1'])
-    assert.equal(await list.evaluate(el => el.scrollTop), Math.round(16.25 * (split ? 62 : 44)))
+    assert.equal(await list.evaluate(el => el.scrollTop), Math.round(16.25 * (split ? 52 : 44)))
   }
   assert.deepEqual(await page.evaluate(() => host.queries), [[1, 'visible', 'text'], [2, 'visible', 'text']])
   assert.equal(await page.evaluate(() => host.listeners), 1)
@@ -1136,7 +1154,9 @@ test('紧凑列表滚动位置受底部限制时，等用户继续向下滚再�
   const page = await openClipboard(t)
   const list = page.locator('.clipboard-list')
   await page.getByRole('button', { name: '分栏预览' }).click()
-  await list.evaluate(el => { el.scrollTop = 675 })
+  // 让分栏距离底部超过 100px 的预取阈值，切回单列时才触底。
+  await page.setViewportSize({ width: 800, height: 812 })
+  await list.evaluate(el => { el.scrollTop = 210 })
   await render(page)
   await page.getByRole('button', { name: '紧凑列表' }).click()
   await render(page)
@@ -1204,7 +1224,8 @@ test('图像预览在文件不可读时保留元数据，快速悬停忽略旧�
   const details = page.locator('.image-details dd')
   await page.locator('.preview-btn').click()
   await page.getByText('无法加载图像').waitFor()
-  assert.deepEqual(await details.allTextContents(), ['画图', 'PNG', '1920 × 1080 px', '5.75 KB'])
+  assert.equal(await page.locator('.record-preview footer .source').textContent(), '画图')
+  assert.deepEqual(await details.allTextContents(), ['PNG', '1920 × 1080 px', '5.75 KB'])
   assert.doesNotMatch(await page.locator('.image-details').textContent(), /来源于|图片类型|图片尺寸|图片大小/)
   await page.keyboard.press('Escape')
   await page.evaluate(() => {
@@ -1216,15 +1237,16 @@ test('图像预览在文件不可读时保留元数据，快速悬停忽略旧�
   await page.keyboard.press('Escape')
   const rows = page.locator('.clipboard-item')
   await rows.nth(1).hover()
+  assert.equal(await page.locator('aside footer .source').textContent(), '浏览器')
   await page.evaluate(() => host.finish(65536))
   await render(page)
-  assert.deepEqual(await details.allTextContents(), ['浏览器', 'WEBP', '640 × 480 px', '1.5 KB'])
+  assert.deepEqual(await details.allTextContents(), ['WEBP', '640 × 480 px', '1.5 KB'])
   await rows.nth(2).hover()
-  assert.deepEqual(await details.allTextContents(), ['未知', '未知', '未知', '未知'])
+  assert.deepEqual(await details.allTextContents(), ['未知', '未知', '未知'])
   await rows.nth(1).click()
   await page.locator('aside').hover()
-  assert.equal(await page.locator('.clipboard-item.active .content-text').textContent(), '640x480')
-  assert.deepEqual(await details.allTextContents(), ['浏览器', 'WEBP', '640 × 480 px', '1.5 KB'])
+  assert.equal(await page.locator('.clipboard-item.active .content-text').textContent(), '图像不可用')
+  assert.deepEqual(await details.allTextContents(), ['WEBP', '640 × 480 px', '1.5 KB'])
 })
 
 test('键盘切换、窄窗恢复、设置重读、保存失败和暂停分页', async t => {
@@ -1338,9 +1360,11 @@ test('分栏切换长代码时重置两轴滚动、段号和自动换行，Shift
 async function selectVisible(page, block) {
   const { left, right, y } = await block.locator('code').evaluate(el => {
     const range = document.createRange()
-    const start = el.textContent.indexOf('visible')
-    range.setStart(el.firstChild, start)
-    range.setEnd(el.firstChild, start + 'visible'.length)
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+    while (walker.nextNode() && !walker.currentNode.textContent.includes('visible')) {}
+    const start = walker.currentNode.textContent.indexOf('visible')
+    range.setStart(walker.currentNode, start)
+    range.setEnd(walker.currentNode, start + 'visible'.length)
     const { left, right, top, height } = range.getBoundingClientRect()
     return { left, right, y: top + height / 2 }
   })
@@ -1352,8 +1376,8 @@ async function selectVisible(page, block) {
 }
 
 for (const [theme, scale, background, foreground, accent] of [
-  ['light', 1.25, 'rgb(241, 245, 249)', 'rgb(30, 41, 59)', 'rgb(109, 40, 217)'],
-  ['dark', 1.5, 'rgb(17, 24, 39)', 'rgb(226, 232, 240)', 'rgb(196, 181, 253)']
+  ['light', 1.25, 'rgba(95, 143, 132, 0.06)', 'rgb(25, 44, 43)', 'rgb(0, 105, 86)'],
+  ['dark', 1.5, 'rgba(152, 209, 193, 0.043)', 'rgb(237, 245, 244)', 'rgb(130, 223, 196)']
 ]) {
   test(`${theme} 主题、${scale * 100}% 像素缩放：两种布局的代码底色、换行、分段、局部和整条复制`, async t => {
     const page = await openClipboard(t, { records: [code], deviceScaleFactor: scale })
@@ -1460,4 +1484,205 @@ test('切换记录重置代码段，纯文本和链接沿用原样，收藏和�
     [{ type: 'text', content: [plain.content, code.content, link.content].join('\n') }, false],
     [{ type: 'text', content: code.content }, false]
   ])
+})
+
+test('星标撤销、快捷模板、分组标签编辑和原文粘贴', async t => {
+  const page = await openClipboard(t, { records: historyRows() })
+  await page.evaluate(() => {
+    host.saved = []
+    ztools.db.promises.get = async () => ({ favorites: structuredClone(host.saved) })
+    ztools.db.promises.put = async doc => { host.saved = doc.favorites; return { ok:true } }
+  })
+  await page.keyboard.press('Control+d')
+  await page.getByText('撤销', {exact:true}).click()
+  assert.deepEqual(await page.evaluate(() => host.saved), [])
+  await page.keyboard.press('Control+k')
+  await page.locator('.settings-dialog[open]').waitFor()
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Control+7')
+  await page.getByText('新建模板').click()
+  await page.getByLabel('模板正文').fill('第一行\n第二行')
+  await page.getByLabel('备注', {exact:true}).fill('问候')
+  await page.getByLabel('分组', {exact:true}).fill('工作')
+  await page.getByLabel('标签', {exact:true}).fill('邮件，答复')
+  await page.locator('.dialog-footer .btn-confirm').click()
+  await page.keyboard.press('Control+7')
+  await page.getByLabel('筛选分组').selectOption({label:'工作'})
+  await page.getByLabel('筛选标签').selectOption({label:'邮件'})
+  await page.locator('.collection').getByText('快捷模板',{exact:true}).click()
+  await page.locator('.clipboard-item').first().hover()
+  await page.getByTitle('编辑收藏').click()
+  await page.getByLabel('备注', {exact:true}).fill('新问候')
+  await page.locator('.dialog-footer .btn-confirm').click()
+  await page.locator('.meta-remark').getByText('新问候').or(page.getByText('新问候',{exact:true})).first().waitFor()
+  await page.locator('.paste-btn').click()
+  assert.deepEqual(await page.evaluate(() => host.writes), [[{type:'text',content:'第一行\n第二行'},true]])
+})
+
+test('自定义合并、JSON 视图切换与搜索高亮', async t => {
+  const page = await openClipboard(t, {records: [{id:1,type:'text',content:'{"n":12345678901234567890}'},{id:2,type:'text',content:'末行'}]})
+  await page.keyboard.press('Shift+ArrowDown')
+  await page.getByLabel('合并分隔符').selectOption('custom')
+  await page.getByLabel('自定义分隔符').fill(' | ')
+  await page.locator('.copy-btn').click()
+  assert.deepEqual(await page.evaluate(() => host.writes), [[{type:'text',content:'{"n":12345678901234567890} | 末行'},false]])
+  await page.locator('.clipboard-item').first().click()
+  await page.getByRole('button',{name:'分栏预览'}).click()
+  await page.getByText('格式化',{exact:true}).click()
+  assert.match(await page.locator('pre').textContent(), /12345678901234567890/)
+  await page.getByText('折叠',{exact:true}).click()
+  await page.getByText('复制整条').click()
+  assert.deepEqual(await page.evaluate(() => host.writes.at(-1)), [1,false])
+  await page.evaluate(() => host.search('末行'))
+  await page.locator('mark').waitFor()
+})
+
+test('拖动和键盘排序同步数字键、方向键和重开；齿轮直达设置，主题可保存，顺序可复位', async t => {
+  const page = await openClipboard(t)
+  const tabs = page.locator('.tab-item')
+  const labels = () => tabs.allTextContents()
+  await tabs.nth(4).dragTo(tabs.nth(1))
+  assert.deepEqual(await labels(), ['全部','图像','文本','代码','链接','文件','收藏'])
+  await tabs.nth(2).focus()
+  await page.keyboard.press('Alt+ArrowLeft')
+  assert.deepEqual(await labels(), ['全部','文本','图像','代码','链接','文件','收藏'])
+  await page.keyboard.press('Control+3')
+  assert.equal(await page.locator('.tab-item.active').innerText(), '图像')
+  await page.keyboard.press('ArrowRight')
+  assert.equal(await page.locator('.tab-item.active').innerText(), '代码')
+  await page.locator('.settings-btn').click()
+  assert.equal(await page.locator('dialog:modal').count(), 1)
+  const dialog = page.locator('.settings-dialog[open]')
+  await dialog.getByRole('button', { name: '海湾' }).click()
+  const accent = () => page.locator('.tab-item.active').evaluate(el => getComputedStyle(el).color)
+  await page.emulateMedia({colorScheme:'light', reducedMotion:'reduce'})
+  await page.reload()
+  await tabs.first().waitFor()
+  assert.equal((await labels())[2], '图像')
+  assert.equal(await accent(), 'rgb(21, 93, 152)')
+  await page.emulateMedia({colorScheme:'dark'})
+  assert.equal(await accent(), 'rgb(137, 198, 255)')
+  await page.keyboard.press('Control+k')
+  await dialog.getByLabel('自定义主题色').fill('#2a7e61')
+  assert.equal(await page.evaluate(() => localStorage.theme), '#2a7e61')
+  await dialog.getByText('恢复默认').click()
+  await page.keyboard.press('Escape')
+  assert.equal((await labels())[4], '图像')
+})
+
+test('图片在列表等比展示，混合行高往返切换保留首行和偏移，悬停不挤压摘要', async t => {
+  const content = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="blue"/></svg>')
+  const favorites = historyRows().map((r,i) => i % 3 ? { ...r, timestamp: Date.now() } :
+    { id:i, type:'image', content, size:'320 * 180', timestamp:Date.now(), appName:'画图' })
+  const page = await openClipboard(t, { favorites })
+  await page.keyboard.press('Control+7')
+  const list = page.locator('.clipboard-list')
+  const thumb = list.locator('.thumbnail').first()
+  await thumb.evaluate(el => el.decode())
+  assert.ok(await thumb.evaluate(el => el.naturalWidth === 320 && el.clientWidth >= 140 &&
+    el.clientHeight >= 80 && getComputedStyle(el).objectFit === 'contain'))
+  assert.equal(await page.locator('.record-preview').count(), 0)
+  assert.equal(await list.locator('.image-row .content-text').count(), 0)
+  assert.doesNotMatch(await page.locator('.action-bar').textContent(), /320|180|画图/)
+  await page.locator('.preview-btn').click()
+  await page.locator('.image-preview').evaluate(el => el.decode())
+  assert.equal(await page.locator('.image-details dd').nth(1).textContent(), '320 × 180 px')
+  for (const selector of ['.image-details', '.image-footer']) {
+    assert.equal(await page.locator(selector).evaluate(el => getComputedStyle(el).fontSize), '11px')
+  }
+  await page.keyboard.press('Escape')
+  const row = page.locator('.clipboard-item').nth(1)
+  const width = () => row.locator('.summary').evaluate(el => el.offsetWidth)
+  const initial = await width()
+  await row.hover()
+  assert.equal(await width(), initial)
+  assert.equal(await row.locator('.meta-time').isVisible(), false)
+  await list.evaluate(el => { el.scrollTop = el.children[9].offsetTop + 35 })
+  for (const name of ['分栏预览','紧凑列表']) {
+    await page.getByRole('button', { name }).click()
+    await render(page)
+    assert.equal(await list.evaluate(el => el.scrollTop - el.children[9].offsetTop), 35)
+  }
+})
+
+test('链接摘要保留端口和路径，打开按钮横排，最窄预览及弹窗显示原文且不自动访问', async t => {
+  const addresses = [
+    'http://127.0.0.1:7864/v1',
+    'https://workspace.example.org/account?lang=zh#overview',
+    'https://docs.example.org/' + 'a'.repeat(1250)
+  ]
+  const records = addresses.map((content, id) => ({ id, type: 'text', content }))
+  const page = await openClipboard(t, { records })
+  await page.evaluate(() => {
+    host.opened = []
+    ztools.shellOpenExternal = url => host.opened.push(url)
+  })
+  await page.getByRole('button', {name: '分栏预览'}).click()
+  await page.locator('.tab-item').filter({ hasText:'链接' }).click()
+  const rows = page.locator('.clipboard-item')
+  const open = page.getByRole('button', {name: '打开链接'})
+  assert.equal(await rows.first().locator('.content-text').textContent(), '127.0.0.1:7864/v1')
+  assert.equal(await page.locator('.domain').textContent(), '127.0.0.1:7864')
+  assert.ok(await open.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight &&
+    el.clientWidth >= 70 && el.querySelector('span').getClientRects().length === 1))
+  assert.equal(await page.locator('.preview-text').textContent(), addresses[0])
+  await page.evaluate(() => { localStorage.splitPercent = '65'; host.out(); host.enter() })
+  await page.setViewportSize({width:720, height:500})
+  await rows.nth(1).click()
+  assert.equal(await page.locator('.domain').textContent(), 'workspace.example.org')
+  assert.equal(await open.locator('span').isVisible(), false)
+  assert.ok(await page.locator('.link-body').evaluate(el => el.scrollWidth <= el.clientWidth))
+  assert.deepEqual(await page.evaluate(() => host.opened), [])
+  await open.click()
+  assert.deepEqual(await page.evaluate(() => host.opened), [addresses[1]])
+  await rows.nth(2).click()
+  await page.getByRole('button', {name: '展开全文'}).click()
+  assert.equal(await page.locator('.preview-text').textContent(), addresses[2])
+  assert.ok(await page.locator('.link-body').evaluate(el => el.scrollWidth <= el.clientWidth))
+  await page.getByRole('button', {name: '紧凑列表'}).click()
+  await page.locator('.preview-btn').click()
+  assert.ok(await open.locator('span').isVisible())
+  assert.equal(await page.locator('dialog .preview-text').textContent(), addresses[2])
+})
+
+test('悬浮缩放不占图片高度，移出隐藏，键盘聚焦可操作', async t => {
+  const content = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="900"/>')
+  const page = await openClipboard(t, {favorites:[{type:'image', id:2, content}]})
+  await page.emulateMedia({reducedMotion:'reduce'})
+  await page.keyboard.press('Control+7')
+  await page.locator('.preview-btn').click()
+  const bar = page.locator('.zoom-tools')
+  const image = page.locator('.image-preview')
+  await image.evaluate(el => el.decode())
+  const opacity = () => bar.evaluate(el => getComputedStyle(el).opacity)
+  const height = await image.evaluate(el => el.clientHeight)
+  assert.equal(await opacity(), '0')
+  await image.hover()
+  assert.equal(await opacity(), '1')
+  assert.equal(await image.evaluate(el => el.clientHeight), height)
+  await bar.getByText('150%').click()
+  await page.mouse.move(0,0)
+  assert.equal(await opacity(), '0')
+  await page.locator('[aria-label="关闭预览"]').focus()
+  await page.keyboard.press('Tab')
+  // 放大后，可滚动的图片区域也会被 Chrome 纳入焦点顺序。
+  if (await page.locator('.image-stage:focus').count()) await page.keyboard.press('Tab')
+  assert.equal(await opacity(), '1')
+  await page.keyboard.press('Enter')
+  assert.equal(await bar.getByText('适应').getAttribute('aria-pressed'), 'true')
+})
+
+test('代码语法按需加载，切换语言保留原文，选择新记录恢复自动识别', async t => {
+  const content = 'interface Profile { name: string }'
+  const page = await openClipboard(t, {records:[{id:1,type:'text',content},{id:2,type:'text',content:'def double(x):\n    return x * 2'}]})
+  await page.getByRole('button',{name:'分栏预览'}).click()
+  const select = page.getByLabel('代码语言')
+  await page.locator('.hljs-keyword').first().waitFor()
+  assert.match(await select.locator('option:checked').textContent(), /TypeScript/)
+  await select.selectOption('plaintext')
+  assert.equal(await page.locator('.hljs-keyword').count(), 0)
+  assert.equal(await page.locator('pre').textContent(), content)
+  await page.locator('.clipboard-item').nth(1).click()
+  assert.match(await select.locator('option:checked').textContent(), /Python/)
+  await page.locator('.hljs-number').waitFor()
 })

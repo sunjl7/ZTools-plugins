@@ -1,6 +1,6 @@
 <script setup>
-import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
-import { TAB_DEFINITIONS } from '@/constants'
+import { nextTick, ref, computed, onMounted, onUnmounted, watch } from 'vue'
+import { useAppearance } from '@/composables/useAppearance'
 import { useFavorites } from '@/composables/useFavorites'
 import { useClipboardData } from '@/composables/useClipboardData'
 import { useClipboardChanges } from '@/composables/useClipboardChanges'
@@ -35,14 +35,25 @@ const appRoot = ref(null)
 const showPreview = ref(false)
 const historyPreferences = window.clipboardHistoryPreferences
 const pins = ref(new Set())
-const motion = ref('standard')
+const motion = ref('system')
+const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
+const reducedMotion = ref(motionQuery.matches)
+function syncMotion() {
+  reducedMotion.value = motionQuery.matches
+}
+const effectiveMotion = computed(() => {
+  if (motion.value !== 'system') return motion.value
+  return reducedMotion.value ? 'off' : 'standard'
+})
 const { startClock, stopClock } = provideRecordClock()
 const dragPercent = ref(null)
 const {
   layout, narrow, split, splitPercent, hoverPreview, layoutError,
   resize, loadLayout, chooseLayout, chooseHoverPreview, chooseSplitPercent
 } = useViewPreferences(window.clipboardViewPreferences)
-const layoutNotice = computed(() => layoutError.value ||
+const { theme, tabs, colors, error: appearanceError, loadAppearance, chooseTheme, reorder } =
+  useAppearance(window.clipboardViewPreferences)
+const layoutNotice = computed(() => appearanceError.value || layoutError.value ||
   (narrow.value && layout.value === 'split' ? '窗口较窄，已暂用单列' : ''))
 let appResizeObserver
 let pluginActive = true
@@ -83,20 +94,87 @@ const showMultiSelectUpgradeNotice = () => {
 
 // ---- Composables ----
 const {
-  favorites, loadFavorites, addFavorite, deleteFavorite, deleteFavorites, moveFavorite
+  favorites, loadFavorites, addFavorite, editFavorite, deleteFavorites, moveFavorite
 } = useFavorites()
 
 const {
-  loading, loadingMore, hasMore, pauseReason, unconfirmedEmpty, expandedItems, filteredData,
+  loading, loadingMore, hasMore, pauseReason, unconfirmedEmpty, expandedItems, filteredData: historyRows,
   toggleExpand, scheduleSearch, isSearchScheduled, cancelQuery, stopAppending, loadMore, continueSearch, reload, refreshHistory
 } = useClipboardData(activeTab, searchText, favorites, () => clipboardListRef.value?.needsMore(), pins)
 
-// tabs 计算属性（带收藏数量）
-const tabs = computed(() =>
-  TAB_DEFINITIONS.map(tab =>
-    tab.key === 'favorite' ? { ...tab, count: favorites.value.length } : tab
-  )
-)
+const group = ref('')
+const tag = ref('')
+const templatesOnly = ref(false)
+const groups = computed(() => [...new Set(favorites.value.map(r => r.group).filter(Boolean))])
+const tags = computed(() => [...new Set(favorites.value.flatMap(r => r.tags || []))])
+watch(groups, names => { if (group.value && !names.includes(group.value)) group.value = '' })
+watch(tags, names => { if (!names.includes(tag.value)) tag.value = '' })
+const filteredData = computed(() => {
+  if (activeTab.value !== 'favorite') return historyRows.value
+  const query = searchText.value.trim().toLowerCase()
+  return favorites.value.filter(r => (!templatesOnly.value || r.template) &&
+    (group.value === '' || (r.group || null) === group.value) &&
+    (!tag.value || r.tags?.includes(tag.value)) &&
+    (!query || [r.remark, r.content, r.group, ...(r.tags || []), ...(r.files || []).map(f => f.name)]
+      .some(str => str?.toLowerCase().includes(query))))
+})
+const separator = ref('\n')
+const templateBody = ref('')
+const feedback = ref('')
+const undoItem = ref(null)
+let feedbackTimer
+function notify(message, item = null) {
+  if (!pluginActive || disposed) return
+  clearTimeout(feedbackTimer)
+  feedback.value = message
+  undoItem.value = item
+  feedbackTimer = setTimeout(clearFeedback, 4200)
+}
+function clearFeedback() {
+  clearTimeout(feedbackTimer)
+  feedback.value = ''
+  undoItem.value = null
+}
+async function quickSave(item) {
+  if (!item || activeTab.value === 'favorite') return
+  if (item.type === 'text' && typeof item.content !== 'string') return notify('仅有摘要，无法收藏')
+  const favoriteId = crypto.randomUUID()
+  const result = await addFavorite(item, '', { favoriteId })
+  if (result === true) notify('已加入收藏', favorites.value.find(r => r.favoriteId === favoriteId))
+  else notify(result === 'duplicate' ? '该内容已收藏' : result === 'unavailable' ? '无法核对内容，请检查文件' : '收藏保存失败')
+}
+async function undoFavorite() {
+  const item = favorites.value.find(r => r.favoriteId === undoItem.value?.favoriteId)
+  clearFeedback()
+  notify(item && await deleteFavorites([item]) ? '已撤销收藏' : '撤销失败，请检查收藏')
+}
+function newTemplate() {
+  templateBody.value = ''
+  openFavoriteDialog({ type: 'text', id: 'template-' + crypto.randomUUID() }, 'create')
+}
+function editEntry(item) {
+  templateBody.value = item.content ?? ''
+  openFavoriteDialog(item, 'edit')
+}
+function saveEntry(item, remark) {
+  const d = favoriteDialog.value
+  const meta = { group: d.group, tags: [...new Set(d.tags.split(/[,，]/).map(s => s.trim()).filter(Boolean))], template: d.template }
+  if (d.editing) {
+    if (item.template && item.type === 'text') {
+      if (!templateBody.value.trim()) return false
+      meta.content = templateBody.value
+      meta.charCount = templateBody.value.length
+    }
+    return editFavorite(item, { ...meta, remark })
+  }
+  if (d.creating && !templateBody.value.trim()) return false
+  return addFavorite(d.creating ? { ...item, content: templateBody.value } : item, remark, meta)
+}
+function pinItem(item) {
+  if (!item || activeTab.value === 'favorite') return
+  contextMenu.value.item = item
+  togglePin()
+}
 
 const { write, deleteHistory, actionError, resetActionNotice } = useClipboardActions(window.ztools.clipboard)
 
@@ -113,7 +191,7 @@ const writeClipboardItems = async (items, shouldPaste = true) => {
     return
   }
 
-  await write(items, { fromFavorites: activeTab.value === 'favorite', shouldPaste })
+  await write(items, { fromFavorites: activeTab.value === 'favorite', shouldPaste, separator: separator.value })
 }
 
 const showDeleteConfirm = ref(false)
@@ -133,6 +211,13 @@ const {
 } = useSelection(filteredData, tabs, activeTab, writeClipboardItems, handleDeleteSelected, actionPreferences)
 
 const activeRecord = computed(() => filteredData.value[activeIndex.value])
+const selectionLabel = computed(() => {
+  if (selectedCount.value !== 1) return ''
+  const item = selectedItems.value[0]
+  if (item.type === 'text') return (item.content ?? item.preview ?? '').slice(0, 48).trim() || '文本'
+  if (item.type === 'file') return item.files?.[0]?.name || '文件'
+  return item.remark || '图像'
+})
 const hoveredRecord = ref(null)
 const previewRecord = computed(() => hoveredRecord.value ?? activeRecord.value)
 
@@ -223,7 +308,7 @@ const handleOpenFavoriteDialog = () => {
 }
 
 const handleDeleteFavorite = async (index) => {
-  await deleteFavorite(index)
+  await deleteFavorites([filteredData.value[index]])
   if (activeTab.value === 'favorite') {
     reload()
   }
@@ -235,7 +320,7 @@ const handleDeleteFavorite = async (index) => {
  * @returns {Promise<void>} 收藏排序处理完成后结束的 Promise。
  */
 const handleReorderFavorite = async ({ fromIndex, toIndex }) => {
-  await moveFavorite(fromIndex, toIndex)
+  await moveFavorite(favorites.value.indexOf(filteredData.value[fromIndex]), favorites.value.indexOf(filteredData.value[toIndex]))
 }
 
 const deleteConfirmTitle = computed(() =>
@@ -303,8 +388,10 @@ const loadActionPreferences = () => {
  * @returns {void} 无返回值。
  */
 const openSettings = () => {
+  hideContextMenu()
   settingsError.value = ''
   loadActionPreferences()
+  loadAppearance()
   loadLayout({ keepUnsaved: true })
   cleanup.loadRules()
   loadHistoryPreferences()
@@ -367,6 +454,7 @@ const handlePluginEnter = () => {
   pluginActive = true
   startClock()
   loadActionPreferences()
+  loadAppearance()
   loadLayout()
   loadHistoryPreferences()
   cleanup.loadRules()
@@ -395,6 +483,7 @@ const handlePluginOut = () => {
   showPreview.value = false
   clearHover()
   cleanup.dismiss()
+  clearFeedback()
 }
 
 async function registerHostEvent(register) {
@@ -410,7 +499,7 @@ watch([activeTab, searchText], resetActionNotice, { flush: 'sync' })
 const tabSlide = ref('')
 let pendingSlide = ''
 watch(activeTab, (next, previous) => {
-  const index = key => TAB_DEFINITIONS.findIndex(tab => tab.key === key)
+  const index = key => tabs.value.findIndex(tab => tab.key === key)
   pendingSlide = index(next) > index(previous) ? 'forward' : 'backward'
   tabSlide.value = ''
   doReload()
@@ -419,7 +508,7 @@ watch(activeTab, (next, previous) => {
 // 等首批数据抵达再滑入，避免在慢查询的加载提示上提前播完动画。
 watch([activeTab, loading, () => filteredData.value.length], () => {
   if (!pendingSlide || (loading.value && !filteredData.value.length)) return
-  if (motion.value !== 'off' && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  if (effectiveMotion.value !== 'off') {
     tabSlide.value = pendingSlide
   }
   pendingSlide = ''
@@ -431,7 +520,7 @@ watch(searchText, keyword => {
   changes.reset()
   resetSelection()
   hideContextMenu()
-  // 收藏尚未按关键词过滤，输入时不自动选回原列表首条。
+  // 收藏在本地即时过滤。
   if (activeTab.value !== 'favorite') scheduleSearch(clipboardListRef)
 }, { flush: 'sync' })
 
@@ -488,7 +577,23 @@ const handleGlobalKeydown = (event) => {
     if (!event.repeat) showPreview.value = !showPreview.value
     return
   }
-  if (isAnyModalOpen.value) return
+  if (isAnyModalOpen.value || event.target?.closest?.('input:not([type=checkbox]), textarea, select, [contenteditable]')) return
+  const key = event.key.toLowerCase()
+  if (key === 'escape' && contextMenu.value.show) return hideContextMenu()
+  if (key === 'escape' && selectedCount.value <= 1 && searchText.value) {
+    event.preventDefault()
+    searchText.value = ''
+    return focusSearchInput({ clear: true })
+  }
+  if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && /^[dpk1-7]$/.test(key)) {
+    event.preventDefault()
+    if (event.repeat) return
+    if (key === 'k') return openSettings()
+    if (key === 'p') return pinItem(activeRecord.value)
+    if (key === 'd') return quickSave(activeRecord.value)
+    activeTab.value = tabs.value[Number(key) - 1].key
+    return
+  }
 
   if (
     (event.metaKey || event.ctrlKey) &&
@@ -505,6 +610,7 @@ const handleGlobalKeydown = (event) => {
 }
 
 onMounted(async () => {
+  motionQuery.addEventListener('change', syncMotion)
   startClock()
   window.addEventListener('keydown', handleGlobalKeydown)
   window.addEventListener('compositionstart', startComposition)
@@ -515,6 +621,7 @@ onMounted(async () => {
   resize(appRoot.value.clientWidth)
   appResizeObserver = new ResizeObserver(([entry]) => resize(entry.contentRect.width))
   appResizeObserver.observe(appRoot.value)
+  loadAppearance()
   loadLayout()
   loadHistoryPreferences()
 
@@ -523,8 +630,9 @@ onMounted(async () => {
   // 先接收进出事件，避免等待数据库或搜索框注册时漏掉退出。
   registerHostEvent(() => window.ztools.onPluginOut(handlePluginOut))
   registerHostEvent(() => window.ztools.onPluginEnter(handlePluginEnter))
-  await loadFavorites()
+  const favoritesReady = await loadFavorites()
   if (disposed) return
+  if (!favoritesReady) window.ztools.showToast?.('收藏加载失败，新增收藏时将重新读取。', { type: 'warning' })
   favoritesLoaded = true
   cleanup.start()
   registerHostEvent(() => window.ztools.clipboard.onChange(() => {
@@ -538,6 +646,8 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  motionQuery.removeEventListener('change', syncMotion)
+  clearFeedback()
   disposed = true
   pluginActive = false
   cancelFocus()
@@ -556,8 +666,10 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div ref="appRoot" class="clipboard-app" :data-motion="motion">
+  <div ref="appRoot" class="clipboard-app" :data-motion="effectiveMotion" :style="colors" :data-theme="theme">
     <TabBar
+      :tabs="tabs"
+      @reorder="reorder"
       :active-tab="activeTab"
       :favorite-count="favorites.length"
       :layout="layout"
@@ -566,6 +678,12 @@ onUnmounted(() => {
       @update:active-tab="activeTab = $event"
     />
     <p v-if="layoutNotice" class="layout-notice" role="status">{{ layoutNotice }}</p>
+    <div class="collection" v-if="activeTab === 'favorite'">
+      <select v-model="group" aria-label="筛选分组"><option value="">全部分组</option><option :value="null">未分组</option><option v-for="name in groups" :key="name">{{ name }}</option></select>
+      <select v-model="tag" aria-label="筛选标签"><option value="">全部标签</option><option v-for="name in tags" :key="name">{{ name }}</option></select>
+      <button :aria-pressed="templatesOnly" @click="templatesOnly = !templatesOnly">快捷模板</button>
+      <button @click="newTemplate">＋ 新建模板</button>
+    </div>
     <main class="main-content" :data-slide="tabSlide || null"
       :style="split ? { '--list-width': `${dragPercent ?? splitPercent}%` } : null">
       <ClipboardList
@@ -574,6 +692,8 @@ onUnmounted(() => {
         :split="split"
         :hover-preview="split && hoverPreview"
         :items="filteredData"
+        :favorites="favorites" :query="searchText"
+        @quick="quickSave" @pin="pinItem" @edit="editEntry"
         :loading="loading"
         :loading-more="loadingMore"
         :history-dirty="historyDirty"
@@ -615,7 +735,12 @@ onUnmounted(() => {
 
     <p v-if="actionError && !showPreview" class="action-notice" role="alert">{{ actionError }}</p>
 
+    <div v-if="feedback" role="status" class="flash">{{ feedback }} <button v-if="undoItem" @click="undoFavorite">撤销</button></div>
     <SideBar
+      v-model:separator="separator" :merge-text="activeRecord?.type === 'text'"
+      :target="selectionLabel"
+      :enter-copy="actionPreferences?.enter === 'copy'"
+      @settings="openSettings" @cancel-selection="handleItemClick({ ctrlKey: false }, activeIndex)"
       :selected-count="loading ? 0 : selectedCount"
       :write-blocked="writeBlocked"
       :notice="historyNotice"
@@ -625,26 +750,29 @@ onUnmounted(() => {
       @preview="showPreview = true"
       @copy="copySelected"
       @paste="pasteSelected"
-      @settings="openSettings"
-      :cleaning="cleanupBusy"
-      @clear="cleanup.present()"
+
     />
 
     <SettingsDialog
       :show="showSettings"
-        :preferences="actionPreferences"
-        :layout="layout"
-        :hover-preview="hoverPreview"
+      :preferences="actionPreferences"
+      :layout="layout"
+      :hover-preview="hoverPreview"
       :layout-notice="layoutNotice"
       :motion="motion"
+      :theme="theme"
+      :tabs="tabs"
       :rules="rules"
       :cleanup-error="backgroundError"
       :busy="cleanupBusy"
       :error="settingsError"
+      @theme="chooseTheme"
+      @reorder="reorder"
       @motion="chooseMotion"
-        @rules="cleanup.present"
-        @choose-layout="chooseLayout"
-        @choose-hover-preview="chooseHoverPreview"
+      @rules="cleanup.present"
+      @cleanup="showSettings = false; cleanup.present()"
+      @choose-layout="chooseLayout"
+      @choose-hover-preview="chooseHoverPreview"
       @close="closeSettings"
       @save-action="saveActionPreference"
       @open-hotkey="openHotkeySetting"
@@ -667,7 +795,11 @@ onUnmounted(() => {
       :item="favoriteDialog.item"
       :saving="favoriteDialog.saving"
       :save-failed="favoriteDialog.saveFailed"
-      @confirm="confirmFavorite(addFavorite)"
+      :save-error="favoriteDialog.saveError"
+      :editing="favoriteDialog.editing" :creating="favoriteDialog.creating" :groups="groups"
+      v-model:body="templateBody" v-model:group="favoriteDialog.group"
+      v-model:tags="favoriteDialog.tags" v-model:template-flag="favoriteDialog.template"
+      @confirm="confirmFavorite(saveEntry)"
       @cancel="cancelFavoriteDialog"
     />
 

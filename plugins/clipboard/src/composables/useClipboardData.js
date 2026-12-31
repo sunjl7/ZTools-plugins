@@ -12,7 +12,7 @@ const transformClipboardItem = (item) => {
     id: item.id,
     type: item.type,
     timestamp: item.timestamp,
-    appName: item.appName || null
+    appName: item.appName?.trim() || item.bundleId || null
   }
 
   if (item.type === 'text') {
@@ -24,7 +24,6 @@ const transformClipboardItem = (item) => {
   if (item.type === 'image') {
     return {
       ...baseItem,
-      appName: item.appName?.trim() || item.bundleId || null,
       content: item.imagePath ? 'file://' + item.imagePath : '',
       imagePath: item.imagePath,
       preview: item.preview,
@@ -41,6 +40,7 @@ const transformClipboardItem = (item) => {
           name: file.name,
           path: file.path,
           isDirectory: file.isDirectory,
+          ...(Number.isFinite(file.size) ? { size: file.size } : {}),
           exists: file.exists
         })),
         fileCount: item.files.length,

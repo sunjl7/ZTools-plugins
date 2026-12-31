@@ -174,10 +174,12 @@ test('从独立的 src-ztools 目录加载生产页面和 CommonJS preload', asy
     await inClipboard(`console.info('clipboard-console-check')`)
     // 夹具不提供分辨率或摘要，直接核对浏览器解码的尺寸和 preload 读取的字节数。
     const png = await fs.readFile(imagePath)
+    await expect.poll(() => inClipboard(`document.querySelector('.thumbnail')?.naturalWidth`)).toBe(png.readUInt32BE(16))
     await inClipboard(`document.querySelectorAll('.clipboard-item')[1].click()`)
     await inClipboard(`document.querySelector('.preview-btn').click()`)
     await expect.poll(() => inClipboard(`Array.from(document.querySelectorAll('.image-details dd'), el => el.textContent)`))
-      .toEqual(['画图', 'PNG', `${png.readUInt32BE(16)} × ${png.readUInt32BE(20)} px`, `${Number((png.length / 1024).toFixed(2))} KB`])
+      .toEqual(['PNG', `${png.readUInt32BE(16)} × ${png.readUInt32BE(20)} px`, `${Number((png.length / 1024).toFixed(2))} KB`])
+    expect(await inClipboard(`document.querySelector('.record-preview footer .source').textContent`)).toBe('画图')
     await inClipboard(`document.querySelector('[aria-label="关闭预览"]').click()`)
     const readError = () => inClipboard(`document.querySelector('.load-error span')?.textContent.trim()`)
     const retry = () => inClipboard(`document.querySelector('.load-error button').click()`)
@@ -192,6 +194,7 @@ test('从独立的 src-ztools 目录加载生产页面和 CommonJS preload', asy
       .toEqual({ doubleClick: 'paste', enter: 'paste' })
     expect(await inClipboard('window.clipboardHistoryPreferences.readRules()')).toEqual({ days: 0, limit: 0 })
     expect(await inClipboard('window.clipboardViewPreferences.read()')).toEqual({ layout: 'compact', hoverPreview: false, splitPercent: 40 })
+    await inClipboard('document.querySelector(".settings-btn").click()')
     await inClipboard('document.querySelector(".clear-btn").click()')
     await expect.poll(() => inClipboard('document.querySelector(".cleanup-info p")?.textContent')).toContain('预计删除 0 条')
     await inClipboard('document.querySelector(".cleanup-dialog footer button").click()')
@@ -290,6 +293,12 @@ test('从独立的 src-ztools 目录加载生产页面和 CommonJS preload', asy
       expect((await calls.jsonValue()).refreshes).toBe(refreshes + 2)
     }
     expect((await calls.jsonValue()).keywords).toEqual(keywords)
+    expect(await inClipboard(`{
+      const prefs = window.clipboardViewPreferences
+      prefs.saveTheme('#155d98')
+      prefs.saveOrder(['image','all'])
+      ;[prefs.readTheme(), prefs.readOrder()]
+    }`)).toEqual(['#155d98', ['image','all']])
     // 使用独立数据库验证偏好实际落盘，历史删除仍只走上面的模拟处理器。
     expect(await inClipboard(`{ clipboardViewPreferences.save('split', true, 47.5); clipboardViewPreferences.read() }`))
       .toEqual({ layout: 'split', hoverPreview: true, splitPercent: 47.5 })
@@ -300,6 +309,7 @@ test('从独立的 src-ztools 目录加载生产页面和 CommonJS preload', asy
       prefs.saveRules({ days: 0, limit: 100 })
       ;[prefs.readPins(), prefs.readMotion(), prefs.readRules()]
     }`)).toEqual([['file-0'], 'subtle', { days: 0, limit: 100 }])
+    await inClipboard('document.querySelector(".settings-btn").click()')
     await inClipboard('document.querySelector(".clear-btn").click()')
     await inClipboard(`{
       const range = document.querySelector('#cleanup-range')

@@ -28,7 +28,7 @@ const uniquePaths = (paths) => {
   })
 }
 
-export const buildClipboardPayload = (items) => {
+export const buildClipboardPayload = (items, separator = '\n') => {
   if (!Array.isArray(items) || items.length === 0) return null
 
   const type = items[0].type
@@ -38,7 +38,7 @@ export const buildClipboardPayload = (items) => {
     if (items.some(item => typeof item.content !== 'string')) return null
     return {
       type: 'text',
-      content: items.map(item => item.content).join('\n')
+      content: items.map(item => item.content).join(separator)
     }
   }
 

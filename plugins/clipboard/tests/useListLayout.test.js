@@ -13,7 +13,9 @@ function setup({ activeIndex = 0, split = false, top = 0 } = {}) {
     set scrollTop(value) {
       top = Math.max(0, Math.min(Math.round(value), height * props.items.length - this.clientHeight))
     },
-    querySelector: () => props.items.length ? { getBoundingClientRect: () => ({ height }) } : null
+    get children() {
+      return Array.from({length: props.items.length}, (_, i) => ({ offsetTop: i * height, offsetHeight: height }))
+    }
   }
   const { isRestoredScroll } = useListLayout(shallowRef(list), props)
   watch(() => props.split, value => { height = value ? 62 : 44 })

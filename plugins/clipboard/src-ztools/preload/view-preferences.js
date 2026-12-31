@@ -4,7 +4,22 @@ function validPercent(value) {
     return Number.isFinite(value) && value >= 30 && value <= 65;
 }
 
+const THEME_KEY = 'clipboard-theme-color';
+const ORDER_KEY = 'clipboard-tab-order';
+const validColor = value => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
+const validOrder = value => Array.isArray(value) && value.length <= 32 &&
+    value.every(key => typeof key === 'string' && /^[a-z-]{1,32}$/.test(key)) &&
+    new Set(value).size === value.length;
+
 function createViewPreferences(storage) {
+    function store(key, value) {
+        const result = storage.setItem(key, value);
+        if (result === false || result?.ok === false || result?.success === false || result?.error) {
+            throw new Error('剪贴板显示设置保存失败');
+        }
+        return value;
+    }
+
     function read() {
         const stored = storage.getItem(STORAGE_KEY);
         return {
@@ -20,15 +35,28 @@ function createViewPreferences(storage) {
         }
         if (typeof hoverPreview !== 'boolean') throw new TypeError('无效的悬停预览设置');
         if (!validPercent(splitPercent)) throw new TypeError('无效的分栏比例');
-        const next = { layout, hoverPreview, splitPercent };
-        const result = storage.setItem(STORAGE_KEY, next);
-        if (result === false || result?.ok === false || result?.error) {
-            throw new Error('剪贴板布局保存失败');
-        }
-        return next;
+        return store(STORAGE_KEY, { layout, hoverPreview, splitPercent });
     }
 
-    return { read, save };
+    return {
+        read, save,
+        readTheme() {
+            const color = storage.getItem(THEME_KEY);
+            return validColor(color) ? color.toLowerCase() : null;
+        },
+        saveTheme(color) {
+            if (!validColor(color)) throw new TypeError('主题颜色无效');
+            return store(THEME_KEY, color.toLowerCase());
+        },
+        readOrder() {
+            const keys = storage.getItem(ORDER_KEY);
+            return validOrder(keys) ? keys : [];
+        },
+        saveOrder(keys) {
+            if (!validOrder(keys)) throw new TypeError('标签顺序无效');
+            return store(ORDER_KEY, keys);
+        }
+    };
 }
 
 module.exports = { createViewPreferences };

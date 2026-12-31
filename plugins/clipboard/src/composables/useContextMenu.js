@@ -15,7 +15,7 @@ export function useContextMenu() {
     event.preventDefault()
     contextMenu.value = {
       show: true,
-      x: Math.max(0, Math.min(event.clientX, window.innerWidth - 132)),
+      x: Math.max(0, Math.min(event.clientX, window.innerWidth - 148)),
       y: Math.max(0, Math.min(event.clientY, window.innerHeight - 132)),
       item: item
     }

@@ -7,11 +7,12 @@ const CODE = { kind: 'code' }
 const cache = new WeakMap()
 
 // 只接受完整地址。URL 构造器本身会容忍缺失的斜杠、反斜杠和换行。
-function getHostname(text) {
+function classifyLink(text) {
   if (!/^https?:\/\/[^/]/i.test(text) || /[\s\\\x00-\x1f\x7f]/.test(text)) return
   if (/[,，;；]https?:\/\//i.test(text)) return
   try {
-    return new URL(text).hostname
+    const { hostname, host } = new URL(text)
+    return { kind: 'link', hostname, host }
   } catch {
     return
   }
@@ -30,6 +31,17 @@ function isJson(text) {
 
 // 要求多个语法特征同时出现，避免仅凭关键字、标点或文件名判断。
 const codePatterns = [
+  // 带有明确语法标记的声明、配置与脚本。
+  /^(?:ALTER TABLE \S+ (?:ADD|DROP|ALTER) |DROP TABLE \S+;)/i,
+  /^(?:public |private |internal |export )?(?:interface|enum|struct|namespace|record|trait) [\w.]+[^;{}]*\{/,
+  /^(?:public |private |suspend )?fun \w+\s*\([^)]*\)\s*(?::[\w<>? ]+)?\s*[{=]/,
+  /^(?:public |private )?func \w+\s*\([^)]*\)\s*->\s*\w+\s*\{/,
+  /^(?:using [\w.]+;|package [\w.]+;|package main$|import (?:java|javax|kotlin)\.[\w.*]+;?$)/,
+  /^(?:let|const|var|val) \w+\s*:\s*[\w<>,[\] |?]+\s*=\s*\S+/,
+  /^(?:fn \w+\(|impl \w+ \{|(?:console|fmt)\.\w+\(|(?:const )?[\w:]+<\w+> \w+[;=])/,
+  /^(?:<\?xml\s+version=|<!DOCTYPE html|<script setup\b|<!--.*-->)/i,
+  /^(?:\$[\w]+\s*=\s*['"$\d]|(?:export )?[A-Z_]\w*=\S+|(?:echo|printf) ['"$]|docker (?:build|compose|run) )/,
+  /^(?:diff --git a\/|@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@)/,
   // 声明和导入
   /^(?:`{3,}|~{3,}) ?[\w.+#-]+$/,
   /^(?:export )?(?:const|let|var|val|using|let mut) (?:[a-zA-Z_$][\w$]*|\{[^}]+\}|\[[^\]]+\]) ?(?::[^=]+)?=(?![=>]) ?\S/,
@@ -95,8 +107,8 @@ export function classifyText(content) {
   if (typeof content !== 'string' || !content) return PLAIN
   const prefix = content.slice(0, TEXT_SCAN_LIMIT).trim()
   if (content.length <= TEXT_SCAN_LIMIT) {
-    const hostname = getHostname(prefix)
-    if (hostname) return { kind: 'link', hostname }
+    const link = classifyLink(prefix)
+    if (link) return link
     if (isJson(prefix)) return CODE
   }
 
@@ -104,6 +116,14 @@ export function classifyText(content) {
   const lines = prefix.split(/\r\n?|\n/).map(line => line.trim().replace(/\s+/g, ' '))
     .filter(line => line && !/^(?:\/\/|\/\*|\* |\*\/|# |-- )/.test(line)).slice(0, MAX_LINES)
   if (lines.some(line => codePatterns.some(pattern => pattern.test(line)))) return CODE
+  if (/^#{1,6} /.test(prefix) && /\n(?:[-*] |#{1,6} |\x60{3})/.test(prefix)) return CODE
+  if (lines.length > 1 && (
+    (/^(?:def \w+|require ['"]|puts )/.test(lines[0]) && lines.includes('end')) ||
+    lines.filter(line => /^[a-zA-Z_][\w.-]*:(?: |$)/.test(line)).length >= 2 ||
+    (/^\[[\w.-]+\]$/.test(lines[0]) && /^[\w.-]+ ?=/.test(lines[1])) ||
+    (/^FROM \S+/i.test(lines[0]) && lines.some(line => /^(?:RUN|CMD|COPY|WORKDIR|EXPOSE) /i.test(line))) ||
+    (/^WITH \w+ AS ?\(/i.test(lines[0]) && lines.some(line => /^select /i.test(line)))
+  )) return CODE
   const statement = lines.join(' ')
   if (blockPatterns.some(pattern => pattern.test(statement))) return CODE
   if (lines.length > 1 && lines.filter(line => /^(?:[\w.]+ ?= ?[^=]|[\w.]+\(.*\)$|(?:return|import) \w+|["']?[\w-]+["']?: .+[,;]$)/.test(line)).length >= 2) return CODE

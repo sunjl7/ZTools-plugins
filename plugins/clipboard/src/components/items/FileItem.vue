@@ -6,6 +6,10 @@ defineProps({
   isExpanded: { type: Boolean, default: false }
 })
 
+async function reveal(path) {
+  try { await window.ztools.shellShowItemInFolder(path) }
+  catch { window.ztools.showToast?.('无法定位文件') }
+}
 const emit = defineEmits(['toggle-expand'])
 </script>
 
@@ -82,8 +86,9 @@ const emit = defineEmits(['toggle-expand'])
             <path d="M14 2v6h6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
         </span>
-        <span class="file-name">{{ file.name }}<small>{{ file.path }}</small></span>
+        <span class="file-name">{{ file.name }} {{ file.size != null ? ' · ' + file.size + ' B' : '' }}<small>{{ file.path }}</small></span>
         <span v-if="file.exists === false" class="file-status">已删除</span>
+        <button v-else-if="file.path" class="tool" @click="reveal(file.path)">定位</button>
       </div>
     </div>
 
@@ -95,6 +100,8 @@ const emit = defineEmits(['toggle-expand'])
 </template>
 
 <style scoped>
+.tool {flex:none}
+
 .file-item {
   display: flex;
   align-items: center;

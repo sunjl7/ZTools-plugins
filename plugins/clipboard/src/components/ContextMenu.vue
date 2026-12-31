@@ -26,7 +26,7 @@ const emit = defineEmits(['favorite', 'pin', 'delete'])
           stroke-linecap="round"
           stroke-linejoin="round"/>
       </svg>
-      <span>收藏</span>
+      <span>收藏并备注</span>
     </div>
     <button type="button" class="context-menu-item pin-action" @click="emit('pin')">
       <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"

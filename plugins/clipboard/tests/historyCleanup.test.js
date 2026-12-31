@@ -39,7 +39,11 @@ function setup() {
 test('置顶、动画、清理规则独立存储，缺省不删除，非法值和存储失败拒绝保存', () => {
   const { preferences: prefs, storage } = setup()
   assert.deepEqual(prefs.readRules(), { days: 0, limit: 0 })
+  assert.equal(prefs.readMotion(), 'system')
+  prefs.saveMotion('standard')
   assert.equal(prefs.readMotion(), 'standard')
+  prefs.saveMotion('system')
+  assert.equal(prefs.readMotion(), 'system')
   prefs.saveRules({ days: 7, limit: 50 })
   prefs.saveMotion('off')
   prefs.togglePin(0)

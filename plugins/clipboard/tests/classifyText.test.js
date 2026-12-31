@@ -4,13 +4,15 @@ import { reactive } from 'vue'
 import { classifyText, getTextCategory } from '../src/utils/classifyText.js'
 
 test('仅完整、无内部空白且可解析的 HTTP(S) 地址归入链接', () => {
-  for (const [input, hostname] of [
-    [' \tHTTPS://Example.COM:8443/docs?id=1#api\r\n', 'example.com'],
-    ['http://localhost:5178/中文%20路径', 'localhost'],
+  for (const [input, hostname, host = hostname] of [
+    [' \tHTTPS://Example.COM:8443/docs?id=1#api\r\n', 'example.com', 'example.com:8443'],
+    ['http://localhost:5178/中文%20路径', 'localhost', 'localhost:5178'],
     ['https://[::1]/a?x=1&y=2', '[::1]'],
+    ['http://[::1]:8080/path', '[::1]', '[::1]:8080'],
+    ['https://example.org:443/', 'example.org'],
     ['https://example.org/?next=https://example.net/', 'example.org']
   ]) {
-    assert.deepEqual(classifyText(input), { kind: 'link', hostname })
+    assert.deepEqual(classifyText(input), { kind: 'link', hostname, host })
   }
   for (const text of [
     '参考 https://example.com', 'example.com', 'ftp://example.com', '//example.com',

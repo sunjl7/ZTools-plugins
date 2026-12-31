@@ -1,14 +1,17 @@
 <script setup>
 import { ref, watch, nextTick, onUnmounted } from 'vue'
+import { isCompositionKey } from '@/composables/useSelection'
 
 const props = defineProps({
   show: { type: Boolean, default: false },
-  item: { type: Object, default: null }
+  item: { type: Object, default: null },
+  saving: Boolean,
+  saveFailed: Boolean
 })
 
 const emit = defineEmits(['confirm', 'cancel'])
 
-const remark = ref('')
+const remark = defineModel('remark', { type: String, required: true })
 const dialogContentRef = ref(null)
 const remarkInputRef = ref(null)
 let focusableEls = []
@@ -35,30 +38,32 @@ const trapFocus = (e) => {
 }
 
 const handleKeydown = (e) => {
+  if (isCompositionKey(e)) return
+  if (props.saving) {
+    if (e.key === 'Tab' || e.key === 'Enter') {
+      e.preventDefault()
+      remarkInputRef.value?.focus()
+    }
+    return
+  }
   if (e.key === 'Tab') {
     trapFocus(e)
     return
   }
   if (e.key === 'Enter') {
-    // 如果用户通过 Tab 聚焦到了某个按钮，让按钮原生 Enter 行为触发点击
-    if (document.activeElement?.tagName === 'BUTTON') {
-      return
-    }
-    // 如果聚焦在输入框且已有 @keyup.enter，这里 let it pass through
-    // 否则直接提交
-    if (document.activeElement?.tagName !== 'INPUT') {
+    if (e.repeat) {
       e.preventDefault()
-      emit('confirm', remark.value)
+    } else if (document.activeElement?.tagName !== 'BUTTON') {
+      e.preventDefault()
+      emit('confirm')
     }
   } else if (e.key === 'Escape') {
     emit('cancel')
   }
 }
 
-// 弹窗打开时重置备注
 watch(() => props.show, (val) => {
   if (val) {
-    remark.value = ''
     window.addEventListener('keydown', handleKeydown)
     nextTick(() => {
       updateFocusableEls()
@@ -74,17 +79,17 @@ onUnmounted(() => {
   window.removeEventListener('keydown', handleKeydown)
 })
 
-const handleConfirm = () => {
-  emit('confirm', remark.value)
-}
+watch(() => props.saveFailed, failed => {
+  if (failed) remarkInputRef.value?.focus()
+}, { flush: 'post' })
 </script>
 
 <template>
   <div v-if="show" class="dialog-overlay" @click="emit('cancel')">
-    <div ref="dialogContentRef" class="dialog-content" @click.stop>
+    <div ref="dialogContentRef" class="dialog-content" role="dialog" aria-modal="true" aria-labelledby="favorite-title" :aria-busy="saving" @click.stop>
       <div class="dialog-header">
-        <h3>添加收藏</h3>
-        <button class="dialog-close" @click="emit('cancel')">✕</button>
+        <h3 id="favorite-title">添加收藏</h3>
+        <button class="dialog-close" aria-label="关闭" :disabled="saving" @click="emit('cancel')">✕</button>
       </div>
       <div class="dialog-body">
         <div class="dialog-preview">
@@ -108,19 +113,23 @@ const handleConfirm = () => {
           </div>
         </div>
         <div class="dialog-field">
-          <label>备注</label>
+          <label for="favorite-remark">备注</label>
           <input
+            id="favorite-remark"
             ref="remarkInputRef"
             v-model="remark"
+            :readonly="saving"
             type="text"
             placeholder="请输入备注(可选)"
-            @keyup.enter="handleConfirm"
           />
+          <span v-if="saveFailed" class="save-error" role="alert">收藏保存失败，请重试。</span>
         </div>
       </div>
       <div class="dialog-footer">
-        <button class="btn-cancel" @click="emit('cancel')">取消</button>
-        <button class="btn-confirm" @click="handleConfirm">确定</button>
+        <button class="btn-cancel" :disabled="saving" @click="emit('cancel')">取消</button>
+        <button class="btn-confirm" :disabled="saving" @click="emit('confirm')">
+          {{ saving ? '保存中…' : saveFailed ? '重试' : '确定' }}
+        </button>
       </div>
     </div>
   </div>
@@ -268,6 +277,18 @@ const handleConfirm = () => {
 
 .dialog-field input:focus {
   border-color: var(--primary-color);
+}
+
+.save-error {
+  color: var(--text-primary);
+  border-left: 3px solid var(--text-danger);
+  padding-left: 8px;
+  font-size: 13px;
+}
+
+.dialog-content button:disabled {
+  opacity: 0.65;
+  cursor: wait;
 }
 
 .dialog-footer {

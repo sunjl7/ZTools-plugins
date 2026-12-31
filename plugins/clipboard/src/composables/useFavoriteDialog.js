@@ -1,37 +1,41 @@
 import { ref } from 'vue'
 
+const createDialog = (item = null) => ({
+  show: !!item,
+  item,
+  remark: '',
+  saving: false,
+  saveFailed: false
+})
+
 export function useFavoriteDialog() {
-  const favoriteDialog = ref({
-    show: false,
-    remark: '',
-    item: null
-  })
+  const favoriteDialog = ref(createDialog())
 
   const openFavoriteDialog = (item) => {
-    favoriteDialog.value = {
-      show: true,
-      remark: '',
-      item: item
-    }
+    favoriteDialog.value = createDialog(item)
   }
 
-  /**
-   * 确认收藏
-   * @param {Function} addFn - 添加收藏的函数 (item, remark) => Promise
-   * @param {string} remark - 收藏备注
-   */
-  const confirmFavorite = async (addFn, remark = '') => {
-    if (!favoriteDialog.value.item) return
-    await addFn(favoriteDialog.value.item, remark.trim())
-    favoriteDialog.value.show = false
-    favoriteDialog.value.remark = ''
-    favoriteDialog.value.item = null
+  const confirmFavorite = async (addFn, remark = favoriteDialog.value.remark) => {
+    const dialog = favoriteDialog.value
+    if (!dialog.item || dialog.saving) return false
+    dialog.remark = remark
+    dialog.saving = true
+    dialog.saveFailed = false
+    let saved
+    try {
+      saved = await addFn(dialog.item, remark.trim()) === true
+    } catch {
+      saved = false
+    }
+    // 旧请求只能更新发起它的弹窗。
+    dialog.saving = false
+    dialog.saveFailed = !saved
+    if (saved && favoriteDialog.value === dialog) favoriteDialog.value = createDialog()
+    return saved
   }
 
   const cancelFavoriteDialog = () => {
-    favoriteDialog.value.show = false
-    favoriteDialog.value.remark = ''
-    favoriteDialog.value.item = null
+    if (!favoriteDialog.value.saving) favoriteDialog.value = createDialog()
   }
 
   return {

@@ -132,10 +132,6 @@ const handleContextMenu = (event, item, index) => {
   showContextMenu(event, item, activeTab.value)
 }
 
-const handleFavoriteConfirm = async (remark) => {
-  await confirmFavorite(addFavorite, remark)
-}
-
 const handleDeleteItem = () => {
   deleteTargetItems.value = [contextMenu.value.item]
   deleteFromFavorites.value = false
@@ -432,9 +428,12 @@ onUnmounted(() => {
     />
 
     <FavoriteDialog
+      v-model:remark="favoriteDialog.remark"
       :show="favoriteDialog.show"
       :item="favoriteDialog.item"
-      @confirm="handleFavoriteConfirm"
+      :saving="favoriteDialog.saving"
+      :save-failed="favoriteDialog.saveFailed"
+      @confirm="confirmFavorite(addFavorite)"
       @cancel="cancelFavoriteDialog"
     />
 

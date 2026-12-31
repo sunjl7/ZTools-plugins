@@ -1,10 +1,14 @@
-import { ref } from 'vue'
-import { FAVORITE_STORAGE_KEY } from '@/constants'
+import { reactive, ref } from 'vue'
+import { FAVORITE_STORAGE_KEY } from '../constants/index.js'
+
+const failed = result => result === false || result?.ok === false || result?.success === false || !!result?.error
 
 export function useFavorites() {
   const favorites = ref([])
   let saveQueue = Promise.resolve()
   let mutationVersion = 0
+  const pending = new Map()
+  let confirmed = []
 
   const loadFavorites = async () => {
     try {
@@ -12,60 +16,68 @@ export function useFavorites() {
       if (data && Array.isArray(data.favorites)) {
         favorites.value = data.favorites
       }
-    } catch (error) {
-      console.error('加载收藏列表失败:', error)
+    } catch {
+      console.error('加载收藏列表失败')
     }
   }
 
-  const saveFavorites = async () => {
-    const snapshot = JSON.parse(JSON.stringify(favorites.value))
-    const saveOperation = saveQueue.then(async () => {
+  const persist = async (items) => {
+    try {
+      const snapshot = JSON.parse(JSON.stringify(items))
       const record = await window.ztools.db.promises.get(FAVORITE_STORAGE_KEY)
-      await window.ztools.db.promises.put({
+      if (failed(record)) return false
+      const result = await window.ztools.db.promises.put({
         _id: FAVORITE_STORAGE_KEY,
         _rev: record?._rev,
         favorites: snapshot
       })
-    })
-
-    // Keep later writes running even if one database operation fails.
-    saveQueue = saveOperation.catch(() => {})
-
-    try {
-      await saveOperation
-      return true
-    } catch (error) {
-      console.error('保存收藏列表失败:', error)
+      return !failed(result) && (result === true || result?.ok === true || result?.success === true)
+    } catch {
+      // 宿主错误可能包含剪贴板正文或备注。
+      console.error('保存收藏列表失败')
       return false
     }
   }
 
-  const addFavorite = async (item, remark) => {
-    const favoriteItem = {
-      ...item,
-      remark,
-      favoriteTime: Date.now()
-    }
-    favorites.value.unshift(favoriteItem)
-    mutationVersion++
-    await saveFavorites()
+  // 界面即时更新，写库只在最近一次成功的列表上应用本次变更。
+  const saveFavorites = (apply = () => {}) => {
+    const version = ++mutationVersion
+    if (!pending.size) confirmed = favorites.value.slice()
+    pending.set(version, apply)
+    apply(favorites.value)
+
+    saveQueue = saveQueue.then(async () => {
+      const next = confirmed.slice()
+      apply(next)
+      const saved = await persist(next)
+      pending.delete(version)
+      if (saved) {
+        confirmed = next
+      } else {
+        // 只撤销失败版本，按原顺序保留后来操作。收藏页持有原数组引用。
+        const restored = confirmed.slice()
+        for (const later of pending.values()) later(restored)
+        favorites.value.splice(0, favorites.value.length, ...restored)
+      }
+      return saved
+    })
+    return saveQueue
+  }
+
+  const addFavorite = (item, remark) => {
+    // 同一历史可以收藏多次，界面、删除和排序都按本次收藏的对象引用定位。
+    const favoriteItem = reactive({ ...item, remark, favoriteTime: Date.now() })
+    delete favoriteItem.pinned
+    return saveFavorites(list => list.unshift(favoriteItem))
   }
 
   const deleteFavorites = async (items) => {
     const targets = new Set(items)
-    const previousItems = favorites.value.slice()
-    const remainingItems = favorites.value.filter(item => !targets.has(item))
-    if (remainingItems.length === favorites.value.length) return false
-
-    favorites.value.splice(0, favorites.value.length, ...remainingItems)
-    const currentVersion = ++mutationVersion
-    const saved = await saveFavorites()
-
-    if (!saved && mutationVersion === currentVersion) {
-      favorites.value.splice(0, favorites.value.length, ...previousItems)
-    }
-
-    return saved
+    if (!favorites.value.some(item => targets.has(item))) return false
+    return saveFavorites(list => {
+      const remaining = list.filter(item => !targets.has(item))
+      list.splice(0, list.length, ...remaining)
+    })
   }
 
   const deleteFavorite = async (index) => {
@@ -88,18 +100,16 @@ export function useFavorites() {
       return false
     }
 
-    const previousOrder = favorites.value.slice()
-    const [movedItem] = favorites.value.splice(fromIndex, 1)
-    favorites.value.splice(toIndex, 0, movedItem)
-    const currentVersion = ++mutationVersion
-    const saved = await saveFavorites()
-
-    if (!saved && mutationVersion === currentVersion) {
-      // Mutate in place so consumers holding the array reference also roll back.
-      favorites.value.splice(0, favorites.value.length, ...previousOrder)
-    }
-
-    return saved
+    const moved = favorites.value[fromIndex]
+    const target = favorites.value[toIndex]
+    return saveFavorites(list => {
+      const from = list.indexOf(moved)
+      if (from < 0) return
+      list.splice(from, 1)
+      const anchor = list.indexOf(target)
+      const to = anchor < 0 ? toIndex : anchor + (fromIndex < toIndex ? 1 : 0)
+      list.splice(to, 0, moved)
+    })
   }
 
   return {

@@ -2,6 +2,7 @@ const fs = require("fs/promises");
 const { createActionPreferences } = require("./action-preferences.js");
 const { createViewPreferences } = require("./view-preferences.js");
 const { createHistoryPreferences } = require("./history-preferences.js");
+const { compareImages } = require("./compare-images.js");
 
 // ZTools 3.3.0 在分发回调前会把参数对象写入当前插件窗口的控制台。
 // 仅这三种日志保留事件名，避免在 DevTools 中展开正文、路径或关键词。
@@ -17,6 +18,7 @@ if (log) {
 window.clipboardActionPreferences = createActionPreferences(window.ztools.dbStorage);
 window.clipboardViewPreferences = createViewPreferences(window.ztools.dbStorage);
 window.clipboardHistoryPreferences = createHistoryPreferences(window.ztools.dbStorage);
+window.clipboardCompareImages = compareImages;
 // 仅在预览本地图片时查询字节数，列表加载不逐条访问文件系统。
 window.clipboardImageSize = imagePath => {
     if (typeof imagePath !== 'string' || !/^(?:[a-z]:[\\/]|\/(?!\/))/i.test(imagePath)) return;

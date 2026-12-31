@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
-import { stat } from 'node:fs/promises'
+import { stat, mkdtemp, writeFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 
@@ -41,4 +43,20 @@ test('preload 无需页面事件即可提供工具和偏好，仅过滤当前窗
   assert.deepEqual(logs, [
     ['插件进入参数:'], ['子输入框变化:'], ['插件设置子输入框值:'], ['普通日志', { count: 1 }]
   ])
+})
+
+test('图片以完整字节比较，缺失文件返回无法确认', async t => {
+  const { compareImages } = createRequire(import.meta.url)('../src-ztools/preload/compare-images.js')
+  const dir = await mkdtemp(join(tmpdir(), 'clipboard-images-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const a = join(dir, 'a.png'), b = join(dir, 'b.png'), c = join(dir, 'c.png')
+  const bytes = Buffer.alloc(70000, 7)
+  await writeFile(a, bytes)
+  await writeFile(b, bytes)
+  bytes[69999] = 8
+  await writeFile(c, bytes)
+  assert.equal(await compareImages(a, b), true)
+  assert.equal(await compareImages(a, c), false)
+  assert.equal(await compareImages(a, join(dir, 'missing.png')), null)
+  assert.equal(await compareImages(a, join(dir, 'invalid.txt')), null)
 })

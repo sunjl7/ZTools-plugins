@@ -1,7 +1,10 @@
 import { reactive, ref } from 'vue'
 import { FAVORITE_STORAGE_KEY } from '../constants/index.js'
+import { sameFavorite } from '../utils/favoriteIdentity.js'
 
 const failed = result => result === false || result?.ok === false || result?.success === false || !!result?.error
+const conflict = error => error?.status === 409 || error?.statusCode === 409 || error?.name === 'conflict' || error?.error === 'conflict'
+const validRecord = record => record === null || (!!record && !failed(record) && Array.isArray(record.favorites))
 
 export function useFavorites() {
   const favorites = ref([])
@@ -9,66 +12,110 @@ export function useFavorites() {
   let mutationVersion = 0
   const pending = new Map()
   let confirmed = []
+  let loaded = false
+  let loading
 
-  const loadFavorites = async () => {
-    try {
-      const data = await window.ztools.db.promises.get(FAVORITE_STORAGE_KEY)
-      if (data && Array.isArray(data.favorites)) {
-        favorites.value = data.favorites
+  const loadFavorites = () => {
+    if (loaded) return Promise.resolve(true)
+    if (loading) return loading
+    loading = (async () => {
+      try {
+        const data = await window.ztools.db.promises.get(FAVORITE_STORAGE_KEY)
+        if (!validRecord(data)) throw new Error('收藏数据无效')
+        favorites.value.splice(0, favorites.value.length, ...(data?.favorites ?? []))
+        loaded = true
+        return true
+      } catch {
+        console.error('加载收藏列表失败')
+        return false
       }
-    } catch {
-      console.error('加载收藏列表失败')
-    }
+    })().finally(() => { loading = null })
+    return loading
   }
 
-  const persist = async (items) => {
-    try {
-      const snapshot = JSON.parse(JSON.stringify(items))
-      const record = await window.ztools.db.promises.get(FAVORITE_STORAGE_KEY)
-      if (failed(record)) return false
-      const result = await window.ztools.db.promises.put({
-        _id: FAVORITE_STORAGE_KEY,
-        _rev: record?._rev,
-        favorites: snapshot
-      })
-      return !failed(result) && (result === true || result?.ok === true || result?.success === true)
-    } catch {
-      // 宿主错误可能包含剪贴板正文或备注。
-      console.error('保存收藏列表失败')
-      return false
+  // 将数据库中的旧记录匹配回本窗口对象，使排队的删除和排序仍以对象为目标。
+  // 相同的旧收藏按出现顺序匹配；其他窗口新增的记录保留在数据库列表中。
+  const reconcile = (remote, local) => {
+    const available = local.map(item => ({ item, value: JSON.stringify(item), used: false }))
+    return remote.map(item => {
+      const value = JSON.stringify(item)
+      const match = available.find(entry => !entry.used && entry.value === value)
+      if (!match) return reactive(item)
+      match.used = true
+      return match.item
+    })
+  }
+
+  const persist = async (apply, candidate) => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const record = await window.ztools.db.promises.get(FAVORITE_STORAGE_KEY)
+        if (!validRecord(record)) return null
+        const next = reconcile(record?.favorites ?? [], confirmed)
+        if (candidate) {
+          let uncertain = false
+          for (const existing of next) {
+            const same = await sameFavorite(existing, candidate)
+            if (same === true) return { status: 'duplicate', next }
+            if (same === null) uncertain = true
+          }
+          if (uncertain) return { status: 'unavailable', next }
+        }
+        if (apply(next) === false) return { status: false, next }
+        const result = await window.ztools.db.promises.put({
+          _id: FAVORITE_STORAGE_KEY,
+          _rev: record?._rev,
+          favorites: JSON.parse(JSON.stringify(next))
+        })
+        if (conflict(result)) continue
+        if (!failed(result) && (result === true || result?.ok === true || result?.success === true || result?._rev)) return { status: true, next }
+        return null
+      } catch (error) {
+        if (conflict(error)) continue
+        // 宿主错误可能包含剪贴板正文或备注。
+        console.error('保存收藏列表失败')
+        return null
+      }
     }
+    return null
   }
 
   // 界面即时更新，写库只在最近一次成功的列表上应用本次变更。
-  const saveFavorites = (apply = () => {}) => {
+  const saveFavorites = (apply = () => {}, candidate = null) => {
+    if (!loaded) return loadFavorites().then(ok => ok ? saveFavorites(apply, candidate) : false)
     const version = ++mutationVersion
     if (!pending.size) confirmed = favorites.value.slice()
     pending.set(version, apply)
     apply(favorites.value)
 
     saveQueue = saveQueue.then(async () => {
-      const next = confirmed.slice()
-      apply(next)
-      const saved = await persist(next)
+      const result = await persist(apply, candidate)
       pending.delete(version)
-      if (saved) {
-        confirmed = next
-      } else {
-        // 只撤销失败版本，按原顺序保留后来操作。收藏页持有原数组引用。
-        const restored = confirmed.slice()
-        for (const later of pending.values()) later(restored)
-        favorites.value.splice(0, favorites.value.length, ...restored)
-      }
-      return saved
+      if (result?.next) confirmed = result.next
+      // 重放后续操作，也同步其他窗口已保存的记录。
+      const restored = confirmed.slice()
+      for (const later of pending.values()) later(restored)
+      favorites.value.splice(0, favorites.value.length, ...restored)
+      return result?.status ?? false
     })
     return saveQueue
   }
 
-  const addFavorite = (item, remark) => {
-    // 同一历史可以收藏多次，界面、删除和排序都按本次收藏的对象引用定位。
-    const favoriteItem = reactive({ ...item, remark, favoriteTime: Date.now() })
+  // 编辑时只替换目标对象，保留旧版重复收藏和其他窗口的变更。
+  const editFavorite = (item, metadata) => {
+    const edited = reactive({ ...item, ...metadata })
+    const changed = edited.content !== item.content
+    return saveFavorites(list => {
+      const index = list.indexOf(item)
+      if (index < 0) return false
+      list.splice(index, 1, edited)
+    }, changed ? edited : null)
+  }
+
+  const addFavorite = (item, remark, metadata = {}) => {
+    const favoriteItem = reactive({ ...item, ...metadata, remark, favoriteTime: Date.now() })
     delete favoriteItem.pinned
-    return saveFavorites(list => list.unshift(favoriteItem))
+    return saveFavorites(list => list.unshift(favoriteItem), favoriteItem)
   }
 
   const deleteFavorites = async (items) => {
@@ -117,6 +164,7 @@ export function useFavorites() {
     loadFavorites,
     saveFavorites,
     addFavorite,
+    editFavorite,
     deleteFavorite,
     deleteFavorites,
     moveFavorite

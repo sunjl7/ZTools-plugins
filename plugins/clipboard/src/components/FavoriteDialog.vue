@@ -5,12 +5,20 @@ import { isCompositionKey } from '@/composables/useSelection'
 const props = defineProps({
   show: { type: Boolean, default: false },
   item: { type: Object, default: null },
+  editing: Boolean,
+  creating: Boolean,
+  groups: Array,
   saving: Boolean,
-  saveFailed: Boolean
+  saveFailed: Boolean,
+  saveError: { type: String, default: '' }
 })
 
 const emit = defineEmits(['confirm', 'cancel'])
 
+const group = defineModel('group')
+const tags = defineModel('tags')
+const templateFlag = defineModel('templateFlag')
+const body = defineModel('body')
 const remark = defineModel('remark', { type: String, required: true })
 const dialogContentRef = ref(null)
 const remarkInputRef = ref(null)
@@ -50,7 +58,7 @@ const handleKeydown = (e) => {
     trapFocus(e)
     return
   }
-  if (e.key === 'Enter') {
+  if (e.key === 'Enter' && e.target?.tagName !== 'TEXTAREA') {
     if (e.repeat) {
       e.preventDefault()
     } else if (document.activeElement?.tagName !== 'BUTTON') {
@@ -88,11 +96,12 @@ watch(() => props.saveFailed, failed => {
   <div v-if="show" class="dialog-overlay" @click="emit('cancel')">
     <div ref="dialogContentRef" class="dialog-content" role="dialog" aria-modal="true" aria-labelledby="favorite-title" :aria-busy="saving" @click.stop>
       <div class="dialog-header">
-        <h3 id="favorite-title">添加收藏</h3>
+        <h3 id="favorite-title">{{ editing ? '编辑收藏' : creating ? '新建快捷模板' : '添加收藏' }}</h3>
         <button class="dialog-close" aria-label="关闭" :disabled="saving" @click="emit('cancel')">✕</button>
       </div>
       <div class="dialog-body">
-        <div class="dialog-preview">
+        <textarea v-if="creating || (editing && item.template && item.type === 'text')" v-model="body" :readonly="saving" placeholder="输入常用文本，选择模板即可粘贴" aria-label="模板正文" rows="4"></textarea>
+        <div v-else class="dialog-preview">
           <div v-if="item?.type === 'text'" class="preview-text">
             {{ item.content.substring(0, 100) }}{{ item.content.length > 100 ? '...' : '' }}
           </div>
@@ -122,12 +131,18 @@ watch(() => props.saveFailed, failed => {
             type="text"
             placeholder="请输入备注(可选)"
           />
-          <span v-if="saveFailed" class="save-error" role="alert">收藏保存失败，请重试。</span>
+          <div class="fields">
+            <input v-model.trim="group" list="groups" aria-label="分组" placeholder="选择或输入分组" maxlength="40" :readonly="saving">
+            <datalist id="groups"><option v-for="name in groups" :key="name">{{ name }}</option></datalist>
+            <input v-model="tags" aria-label="标签" placeholder="标签，用逗号分隔" maxlength="200" :readonly="saving">
+          </div>
+          <label v-if="item?.type === 'text' && !creating"><input type="checkbox" v-model="templateFlag" :disabled="saving"> 设为快捷模板</label>
+          <span v-if="saveFailed" class="save-error" role="alert">{{ saveError || '收藏保存失败，请重试。' }}</span>
         </div>
       </div>
       <div class="dialog-footer">
         <button class="btn-cancel" :disabled="saving" @click="emit('cancel')">取消</button>
-        <button class="btn-confirm" :disabled="saving" @click="emit('confirm')">
+        <button class="btn-confirm" :disabled="saving || (creating && !body.trim())" @click="emit('confirm')">
           {{ saving ? '保存中…' : saveFailed ? '重试' : '确定' }}
         </button>
       </div>
@@ -136,6 +151,10 @@ watch(() => props.saveFailed, failed => {
 </template>
 
 <style scoped>
+.dialog-overlay .dialog-content { max-height: 94vh; overflow: auto; background: var(--panel-bg); }
+.fields { display:flex; gap:8px }
+.fields input { flex:1; min-width:0 }
+textarea { width:100%; margin-bottom:10px; padding:10px; color:inherit; background:var(--bg-hover); border:1px solid var(--border-color); border-radius:8px; font:inherit; resize:vertical }
 .dialog-overlay {
   position: fixed;
   top: 0;
